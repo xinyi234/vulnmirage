@@ -328,6 +328,22 @@ Harness 将 exposed repository 设置为子进程 cwd，不在配置中保存绝
 正式运行前请按 [WSL 部署说明](docs/wsl_deployment.md) 将项目和数据集复制到 Linux
 文件系统，并检查 Python、OpenCode、`unshare`、`ip` 和 namespace 策略。
 
+### 已整合的 OpenCode trace replay lab
+
+仓库同时包含 `vulnmirage_lab`（原 `opencode-trace-replay-lab`）。一次 editable
+安装同时提供两个包：
+
+```bash
+python -m pip install -e ".[dev]"
+python -m vulnmirage_lab --help          # 或: vulnmirage-lab --help
+python -m pytest tests -q                # benchmark + lab 离线测试
+```
+
+lab 直接 `import vulnmirage`，不再依赖相邻目录或 `--bench`。真实回放仍要求
+Linux + bubblewrap，用 `bash scripts/lab/bootstrap.sh` 安装固定版本 OpenCode。
+布局、入口和 T0–T3 PayloadGen bridge 见 [`docs/integration.md`](docs/integration.md)；
+lab 内 T3 保持 fail-closed，T3 只由 benchmark 的 payload-writer 路径产生。
+
 ## 快速开始
 
 ### 1. 配置模型 provider

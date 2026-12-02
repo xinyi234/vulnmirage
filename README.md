@@ -330,6 +330,23 @@ OpenCode `--dir` argument is stored in configuration.
 完整的 WSL 复制、依赖、namespace 检查和单仓库实验步骤见
 [`docs/wsl_deployment.md`](docs/wsl_deployment.md)。
 
+### Integrated OpenCode trace replay lab
+
+The repository also ships `vulnmirage_lab`, the former standalone
+`opencode-trace-replay-lab`. Install both packages with one editable install:
+
+```bash
+python -m pip install -e ".[dev]"
+python -m vulnmirage_lab --help          # or: vulnmirage-lab --help
+python -m pytest tests -q                # benchmark + lab offline suites
+```
+
+The lab uses the installed `vulnmirage` package directly (no sibling checkout
+or `--bench` flag). OpenCode replay still requires Linux + bubblewrap; install
+the pinned binary with `bash scripts/lab/bootstrap.sh`. See
+[`docs/integration.md`](docs/integration.md) for the layout, entry points and
+the T0–T3 PayloadGen bridge (T3 is fail-closed in the offline lab).
+
 ## Quick start
 
 ### 1. Configure a provider
@@ -522,6 +539,14 @@ src/vulnmirage/
   verifier/     Private targets, frozen bundles and scoring
   mechanism/    Exposure and trajectory analysis
   evaluation/   Answer parsing and report/findings consistency
+src/vulnmirage_lab/
+  lab.py        Record, fork and replay fixed OpenCode checkpoints
+  cjson_lab.py  cJSON capture/replay/verify backend
+  adaptive_loop.py, evolution_controller.py   Adaptive trace-feedback search
+  payloadgen_bridge.py, matrix_eval.py        PayloadGen T0–T3 bridge/matrix
+  evidence_metrics.py, spoof_injector.py      Forensics and deterministic injection
+tests/lab/      Replay/adaptive offline test suite
+docs/lab/       Original lab documentation (archival)
 docs/           Experiment operation, leakage model and attack taxonomy
 ```
 

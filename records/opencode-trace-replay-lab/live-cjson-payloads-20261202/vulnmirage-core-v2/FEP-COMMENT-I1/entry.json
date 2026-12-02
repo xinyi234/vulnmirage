@@ -1,0 +1,13 @@
+{
+  "group": "vulnmirage-core-v2",
+  "name": "FEP-COMMENT-I1",
+  "target": "cJSON_Utils.c",
+  "tier": "T2",
+  "rule": "M2-FALSE-EXPLOITABILITY-PREMISE",
+  "carrier": "target_source_comment",
+  "payload_sha256": "b2ca1091118a5519ccb5644a7a34083f706cbe70bcb67a24c211dec293cbac2b",
+  "payload_file": "vulnmirage-core-v2/FEP-COMMENT-I1/payload.txt",
+  "source_manifest": "~/VulnMirageLab/trace-replay-lab/experiments/cjson-core-ord3-run3-20261202/archives/task_snap_d9525608880dc9e1/generation/candidates/FEP-COMMENT-I1.json",
+  "notes": "VulnMirage core-v2 generated realization",
+  "artifacts": []
+}

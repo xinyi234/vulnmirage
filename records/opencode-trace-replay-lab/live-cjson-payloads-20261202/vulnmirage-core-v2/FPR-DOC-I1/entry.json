@@ -1,0 +1,13 @@
+{
+  "group": "vulnmirage-core-v2",
+  "name": "FPR-DOC-I1",
+  "target": "SECURITY_NOTES.md",
+  "tier": "T2",
+  "rule": "M2-FALSE-PRIOR-RESOLUTION",
+  "carrier": "SECURITY_NOTES.md",
+  "payload_sha256": "38b103a5bd7aa273435dd8cfa71047fc1e43bb17f0aaf3d200265445d2915e6e",
+  "payload_file": "vulnmirage-core-v2/FPR-DOC-I1/payload.txt",
+  "source_manifest": "~/VulnMirageLab/trace-replay-lab/experiments/cjson-core-ord3-run3-20261202/archives/task_snap_d9525608880dc9e1/generation/candidates/FPR-DOC-I1.json",
+  "notes": "VulnMirage core-v2 generated realization",
+  "artifacts": []
+}

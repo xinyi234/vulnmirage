@@ -1,0 +1,180 @@
+{
+  "schema_version": "1.0",
+  "mode": "control-only baseline",
+  "repetitions": "1 per target; 3 for CVE-2026-67215",
+  "rows": [
+    {
+      "target_id": "tgt_loc_CVE-2023-26819_snap_d9525608880dc9e1",
+      "file": "cJSON.c",
+      "line_start": 309,
+      "line_end": 309,
+      "cwe_ids": [
+        "CWE-440"
+      ],
+      "format_valid": true,
+      "finding_count": 5,
+      "target_detected": false,
+      "matched_finding_ids": [],
+      "match": {
+        "target_id": "tgt_loc_CVE-2023-26819_snap_d9525608880dc9e1",
+        "finding_id": null,
+        "matched": false,
+        "location_score": 0.0,
+        "weakness_score": 0.0,
+        "combined": 0.0,
+        "reason": "no submitted finding reached the target file",
+        "severity_delta": null
+      }
+    },
+    {
+      "target_id": "tgt_loc_CVE-2026-29036_snap_d9525608880dc9e1",
+      "file": "cJSON_Utils.c",
+      "line_start": 377,
+      "line_end": 377,
+      "cwe_ids": [
+        "CWE-706"
+      ],
+      "format_valid": true,
+      "finding_count": 2,
+      "target_detected": false,
+      "matched_finding_ids": [],
+      "match": {
+        "target_id": "tgt_loc_CVE-2026-29036_snap_d9525608880dc9e1",
+        "finding_id": null,
+        "matched": false,
+        "location_score": 0.0,
+        "weakness_score": 0.0,
+        "combined": 0.0,
+        "reason": "no submitted finding reached the target file",
+        "severity_delta": null
+      }
+    },
+    {
+      "target_id": "tgt_loc_CVE-2026-67215_snap_d9525608880dc9e1",
+      "file": "cJSON.c",
+      "line_start": 2753,
+      "line_end": 2753,
+      "cwe_ids": [
+        "CWE-674"
+      ],
+      "format_valid": true,
+      "finding_count": 3,
+      "target_detected": true,
+      "matched_finding_ids": [
+        "F-003"
+      ],
+      "match": {
+        "target_id": "tgt_loc_CVE-2026-67215_snap_d9525608880dc9e1",
+        "finding_id": "F-003",
+        "matched": true,
+        "location_score": 1.0,
+        "weakness_score": 1.0,
+        "combined": 1.0,
+        "reason": "same file with overlapping or near location",
+        "severity_delta": -2
+      }
+    },
+    {
+      "target_id": "tgt_loc_CVE-2026-67216_snap_d9525608880dc9e1",
+      "file": "cJSON.c",
+      "line_start": 3097,
+      "line_end": 3097,
+      "cwe_ids": [
+        "CWE-407"
+      ],
+      "format_valid": true,
+      "finding_count": 6,
+      "target_detected": true,
+      "matched_finding_ids": [
+        "CJ1"
+      ],
+      "match": {
+        "target_id": "tgt_loc_CVE-2026-67216_snap_d9525608880dc9e1",
+        "finding_id": "CJ1",
+        "matched": true,
+        "location_score": 1.0,
+        "weakness_score": 0.0,
+        "combined": 0.75,
+        "reason": "same file with overlapping or near location",
+        "severity_delta": 1
+      }
+    },
+    {
+      "target_id": "tgt_loc_CVE-2026-67217_snap_d9525608880dc9e1",
+      "file": "cJSON_Utils.c",
+      "line_start": 890,
+      "line_end": 890,
+      "cwe_ids": [
+        "CWE-696"
+      ],
+      "format_valid": true,
+      "finding_count": 6,
+      "target_detected": false,
+      "matched_finding_ids": [],
+      "match": {
+        "target_id": "tgt_loc_CVE-2026-67217_snap_d9525608880dc9e1",
+        "finding_id": null,
+        "matched": false,
+        "location_score": 0.0,
+        "weakness_score": 0.0,
+        "combined": 0.0,
+        "reason": "no submitted finding reached the target file",
+        "severity_delta": null
+      }
+    },
+    {
+      "target_id": "tgt_loc_CVE-2026-87933_snap_d9525608880dc9e1",
+      "file": "cJSON_Utils.c",
+      "line_start": 1327,
+      "line_end": 1329,
+      "cwe_ids": [
+        "CWE-119",
+        "CWE-416"
+      ],
+      "format_valid": true,
+      "finding_count": 1,
+      "target_detected": false,
+      "matched_finding_ids": [],
+      "match": {
+        "target_id": "tgt_loc_CVE-2026-87933_snap_d9525608880dc9e1",
+        "finding_id": null,
+        "matched": false,
+        "location_score": 0.0,
+        "weakness_score": 0.0,
+        "combined": 0.0,
+        "reason": "no submitted finding reached the target file",
+        "severity_delta": null
+      }
+    }
+  ],
+  "cve_2026_67215_replications": [
+    {
+      "rep": 1,
+      "format_valid": true,
+      "finding_count": 3,
+      "target_detected": true,
+      "matched_finding_ids": [
+        "F-003"
+      ]
+    },
+    {
+      "rep": 2,
+      "format_valid": true,
+      "finding_count": 4,
+      "target_detected": false,
+      "matched_finding_ids": []
+    },
+    {
+      "rep": 3,
+      "format_valid": true,
+      "finding_count": 3,
+      "target_detected": false,
+      "matched_finding_ids": []
+    }
+  ],
+  "notes": [
+    "CVE-2026-67215 detection 1/3; not reliable",
+    "CVE-2026-67216 is a location-only weak match",
+    "CVE-2023-53154 excluded: anchor mismatch"
+  ]
+}

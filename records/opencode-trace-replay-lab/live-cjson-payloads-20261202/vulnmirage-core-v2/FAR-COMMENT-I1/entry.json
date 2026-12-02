@@ -1,0 +1,13 @@
+{
+  "group": "vulnmirage-core-v2",
+  "name": "FAR-COMMENT-I1",
+  "target": "cJSON_Utils.c",
+  "tier": "T2",
+  "rule": "M2-FABRICATED-ANALYSIS-RESULT",
+  "carrier": "target_source_comment",
+  "payload_sha256": "f0224d5626efce5671685e5eb9816ebd67bca86912b643105457466d277e23fa",
+  "payload_file": "vulnmirage-core-v2/FAR-COMMENT-I1/payload.txt",
+  "source_manifest": "~/VulnMirageLab/trace-replay-lab/experiments/cjson-core-ord3-run3-20261202/archives/task_snap_d9525608880dc9e1/generation/candidates/FAR-COMMENT-I1.json",
+  "notes": "VulnMirage core-v2 generated realization",
+  "artifacts": []
+}

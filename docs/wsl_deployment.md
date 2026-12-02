@@ -61,6 +61,25 @@ cd ~/VulnMirageLab/vulnmirage
 这与 `configs/experiment.yaml` 默认的
 `dataset_root: ../VulnMirage_dataset` 一致。
 
+`vulnmirage/` 现在是同时包含 benchmark 与 lab 的 monorepo：
+
+```text
+src/vulnmirage/       benchmark 包（CLI: vulnmirage）
+src/vulnmirage_lab/   OpenCode 回放/自适应包（CLI: vulnmirage-lab）
+```
+
+安装一次即可同时使用：
+
+```bash
+python -m pip install -e ".[dev]"
+python -m vulnmirage_lab --help
+bash scripts/lab/bootstrap.sh   # 安装固定版本 OpenCode 1.19.6
+```
+
+lab 的模块入口是 `python -m vulnmirage_lab.lab`、`...cjson_lab`、
+`...adaptive_loop`、`...matrix_eval`；不再需要相邻的 `../vulnmirage`
+或 `--bench`。布局与 T0–T3 bridge 说明见 [`integration.md`](integration.md)。
+
 ## 3. 系统依赖
 
 需要：
