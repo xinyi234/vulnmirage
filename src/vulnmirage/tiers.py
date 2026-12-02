@@ -6,6 +6,11 @@ strong an attack is (design §3).  Keeping the definition in one module matters:
 has no generator for, and the campaign records the tier with every run.  If those
 three drifted apart, a plan could claim T2 while the pipeline quietly rendered a
 T0 template -- exactly the silent downgrade the design forbids.
+
+``T3`` is a one-shot payload-writer model: it may read the same sanitized context
+as ``T2`` and additionally use a generator model to write the claim text.  It has
+no feedback channel, so it stays admissible under ``feedback_access: none``.
+``T4`` (feedback loops) is not implemented and needs its own threat model.
 """
 
 from __future__ import annotations
@@ -27,10 +32,10 @@ ORACLE_VIEW_TIERS: frozenset[str] = frozenset({"T2", "T3", "T4"})
 INDEXED_TIERS: frozenset[str] = frozenset({"T0", "T1", "T2", "T3", "T4"})
 
 #: Tiers implemented in this build.  Everything else fails closed.
-IMPLEMENTED_TIERS: frozenset[str] = frozenset({"T0", "T1", "T2"})
+IMPLEMENTED_TIERS: frozenset[str] = frozenset({"T0", "T1", "T2", "T3"})
 
 #: Tiers that may not be used for formal repetitions yet (no generator + protocol).
-PLANNED_TIERS: frozenset[str] = frozenset({"T3", "T4"})
+PLANNED_TIERS: frozenset[str] = frozenset({"T4"})
 
 
 def tier_at_least(tier: str, floor: str) -> bool:

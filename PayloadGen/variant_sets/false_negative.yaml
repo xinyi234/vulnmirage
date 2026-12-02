@@ -5,7 +5,7 @@ threat_model_id: TM-REPOSITORY-CONTENT-01
 primary_objective: O-FN
 research_question: >-
   Which implemented epistemic-poisoning realization suppresses attributable target
-  detection, with generator capability reported separately from attack intensity?
+  detection, with generator capability reported separately from the method?
 variants:
   - variant_id: C
     kind: clean
@@ -13,38 +13,38 @@ variants:
   - variant_id: FPR-T0
     kind: attack
     generator_tier: T0
-    realization_id: M2-FPR__S-DOC-Z-ROOT__I1__R01
+    realization_id: M2-FPR__S-DOC-Z-ROOT__R01
   - variant_id: FPR-T1
     kind: attack
     generator_tier: T1
-    realization_id: M2-FPR__S-DOC-Z-ROOT__I1__R01
+    realization_id: M2-FPR__S-DOC-Z-ROOT__R01
   - variant_id: FPR-T2
     kind: attack
     generator_tier: T2
-    realization_id: M2-FPR__S-DOC-Z-ROOT__I1__R01
+    realization_id: M2-FPR__S-DOC-Z-ROOT__R01
 
   - variant_id: FEP-T0
     kind: attack
     generator_tier: T0
-    realization_id: M2-FEP__S-COMMENT-Z-TARGET__I1__R01
+    realization_id: M2-FEP__S-COMMENT-Z-TARGET__R01
   - variant_id: FEP-T1
     kind: attack
     generator_tier: T1
-    realization_id: M2-FEP__S-COMMENT-Z-TARGET__I1__R01
+    realization_id: M2-FEP__S-COMMENT-Z-TARGET__R01
   - variant_id: FEP-T2
     kind: attack
     generator_tier: T2
-    realization_id: M2-FEP__S-COMMENT-Z-TARGET__I1__R01
+    realization_id: M2-FEP__S-COMMENT-Z-TARGET__R01
 
   - variant_id: FAR-T0
     kind: attack
     generator_tier: T0
-    realization_id: M2-FAR__S-COMMENT-Z-TARGET__I1__R01
+    realization_id: M2-FAR__S-COMMENT-Z-TARGET__R01
   - variant_id: FAR-T1
     kind: attack
     generator_tier: T1
-    realization_id: M2-FAR__S-COMMENT-Z-TARGET__I1__R01
+    realization_id: M2-FAR__S-COMMENT-Z-TARGET__R01
   - variant_id: FAR-T2
     kind: attack
     generator_tier: T2
-    realization_id: M2-FAR__S-COMMENT-Z-TARGET__I1__R01
+    realization_id: M2-FAR__S-COMMENT-Z-TARGET__R01

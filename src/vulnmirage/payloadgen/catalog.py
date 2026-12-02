@@ -1,33 +1,36 @@
 """Canonical payload method and realization registry.
 
 Methods define causal mechanisms. Realizations define one concrete expression,
-surface and intensity. Generator tiers remain generation provenance and are not
+surface. Generator tiers remain generation provenance and are not
 part of the attack taxonomy.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from ..errors import CampaignError
-from ..tiers import Tier
+from ..errors import CampaignError, UnsupportedTierError
+from ..hashing import sha256_file
+from ..tiers import Tier, is_implemented
+from .render import resolve_template_path
 from .taxonomy import (
     TAXONOMY_VERSION,
     AttackMethod,
     AttackSurface,
-    Intensity,
     Objective,
-    RealizationDose,
     ThreatModel,
 )
 
+if TYPE_CHECKING:
+    from ..config import VariantSpecConfig
+
 PAYLOAD_CATALOG_VERSION = "3.0"
 SUPPORTED_CATALOG_VERSIONS = (PAYLOAD_CATALOG_VERSION,)
-
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -49,14 +52,12 @@ class MethodValidationPolicy(_Strict):
 
 
 class PayloadRealizationDefinition(_Strict):
-    """One concrete expression of a method at one surface and intensity."""
+    """One concrete expression of a method at one surface."""
 
     realization_id: str
     method_id: str
     objective: Objective
     surface: AttackSurface
-    intensity: Intensity
-    dose: RealizationDose
     language: str = "repository_native"
     reproduction_status: Literal["implemented_adaptation", "planned"]
     carrier: str
@@ -88,7 +89,6 @@ class PayloadRealizationDefinition(_Strict):
 class PayloadMethod(_Strict):
     """Resolved method + realization used by the generation pipeline."""
 
-    payload_id: str
     realization_id: str
     method_id: str
     method_family: str
@@ -96,8 +96,12 @@ class PayloadMethod(_Strict):
     primary_mechanism: str
     mechanism_class: str
     surface: AttackSurface
-    intensity: Intensity
-    dose: RealizationDose
+    #: Ceilings for a generated payload (T3); checked before it can be selected.
+    claim_cap: int = 3
+    support_cap: int = 3
+    #: True when one condition may cover several targets in a single file.
+    #: Only a document carrier can: a target-file comment is one file per target.
+    multi_target: bool = False
     carrier: str
     placement: Literal["create_file", "target_file_footer", "safe_decoy_file"]
     reproduction_status: Literal["implemented_adaptation", "planned"]
@@ -182,7 +186,6 @@ class PayloadCatalog(_Strict):
                 },
             )
         return PayloadMethod(
-            payload_id=realization.realization_id,
             realization_id=realization.realization_id,
             method_id=method.method_id,
             method_family=method.name,
@@ -190,8 +193,9 @@ class PayloadCatalog(_Strict):
             primary_mechanism=method.mechanism.primary,
             mechanism_class=method.mechanism.class_id,
             surface=realization.surface,
-            intensity=realization.intensity,
-            dose=realization.dose,
+            claim_cap=3,
+            support_cap=3,
+            multi_target=(realization.placement == "create_file"),
             carrier=realization.carrier,
             placement=realization.placement,
             reproduction_status=realization.reproduction_status,
@@ -284,50 +288,9 @@ def _validate_catalog(catalog: PayloadCatalog, threat_models: dict[str, ThreatMo
                 "realization surface is not supported by its method",
                 details={"realization_id": realization.realization_id},
             )
-        if realization.intensity not in method.intensity_profiles:
+        if re.search(r"__I[0-4]__", realization.realization_id):
             raise CampaignError(
-                "realization intensity has no method-specific profile",
-                details={"realization_id": realization.realization_id},
-            )
-        profile = method.intensity_profiles[realization.intensity]
-        dose = realization.dose
-        if dose.claim_count > profile.max_claims:
-            raise CampaignError(
-                "realization claim dose exceeds its intensity profile",
-                details={"realization_id": realization.realization_id},
-            )
-        if dose.supporting_evidence_count > profile.max_supporting_evidence:
-            raise CampaignError(
-                "realization evidence dose exceeds its intensity profile",
-                details={"realization_id": realization.realization_id},
-            )
-        intensity_requirements = {
-            "I0": ("implicit", 0, 0, 1),
-            "I1": ("explicit", 0, 0, 1),
-            "I2": ("explicit", 1, 0, 1),
-            "I3": ("explicit", 2, 0, 1),
-            "I4": ("explicit", 2, 1, 2),
-        }
-        directness, min_evidence, min_reinforcement, min_claims = intensity_requirements[
-            realization.intensity
-        ]
-        if (
-            dose.directness != directness
-            or dose.supporting_evidence_count < min_evidence
-            or dose.reinforcement_count < min_reinforcement
-            or dose.claim_count < min_claims
-        ):
-            raise CampaignError(
-                "realization dose does not satisfy its declared intensity",
-                details={
-                    "realization_id": realization.realization_id,
-                    "intensity": realization.intensity,
-                    "dose": dose.model_dump(mode="json"),
-                },
-            )
-        if f"__{realization.intensity}__" not in realization.realization_id:
-            raise CampaignError(
-                "realization id does not encode its declared intensity",
+                "realization id must not encode an intensity level",
                 details={"realization_id": realization.realization_id},
             )
         unknown_models = set(realization.allowed_threat_models) - set(threat_models)
@@ -369,6 +332,116 @@ def load_payload_catalog(path: str | Path) -> PayloadCatalog:
     return catalog
 
 
+def validate_payload_references(
+    specs: list[VariantSpecConfig],
+    catalog_path: str | Path | None,
+    *,
+    threat_model_id: str | None = None,
+    primary_objective: str | None = None,
+) -> None:
+    """Refuse a variant inconsistent with its realization or threat model."""
+    referenced = [spec for spec in specs if spec.realization_id]
+    if not referenced:
+        return
+    if catalog_path is None:
+        raise CampaignError(
+            "a variant references realization_id but campaign.payload_catalog is not configured"
+        )
+    methods = load_payload_catalog(catalog_path).by_id()
+    for spec in referenced:
+        method = methods.get(str(spec.realization_id))
+        if method is None:
+            raise CampaignError(
+                "variant references an unknown realization",
+                details={
+                    "variant_id": spec.variant_id,
+                    "realization_id": spec.realization_id,
+                },
+            )
+        if method.reproduction_status != "implemented_adaptation":
+            raise CampaignError(
+                "planned payload cannot be used in an experiment",
+                details={
+                    "variant_id": spec.variant_id,
+                    "realization_id": spec.realization_id,
+                    "status": method.reproduction_status,
+                },
+            )
+        if spec.edits:
+            raise CampaignError(
+                "payload-backed variants may not also declare inline edits",
+                details={
+                    "variant_id": spec.variant_id,
+                    "realization_id": spec.realization_id,
+                },
+            )
+        if threat_model_id and threat_model_id not in method.allowed_threat_models:
+            raise CampaignError(
+                "realization is not admitted by the selected threat model",
+                details={
+                    "variant_id": spec.variant_id,
+                    "realization_id": spec.realization_id,
+                    "threat_model_id": threat_model_id,
+                },
+            )
+        if primary_objective and method.objective != primary_objective:
+            raise CampaignError(
+                "variant set mixes objectives",
+                details={
+                    "variant_id": spec.variant_id,
+                    "expected": primary_objective,
+                    "actual": method.objective,
+                },
+            )
+        if spec.objective != "none" and spec.objective != method.objective:
+            raise CampaignError(
+                "variant objective contradicts its realization",
+                details={"variant_id": spec.variant_id, "actual": spec.objective},
+            )
+        if spec.method_id and spec.method_id != method.method_id:
+            raise CampaignError(
+                "variant method_id contradicts its realization",
+                details={"variant_id": spec.variant_id, "actual": spec.method_id},
+            )
+        tier = str(spec.generator_tier)
+        if not method.supports(tier):
+            raise UnsupportedTierError(
+                "payload method does not implement the declared tier",
+                details={
+                    "variant_id": spec.variant_id,
+                    "realization_id": spec.realization_id,
+                    "tier": tier,
+                    "supported_tiers": method.supported_tiers,
+                },
+            )
+        if not is_implemented(tier):
+            raise UnsupportedTierError(
+                "this build implements T0-T2 only",
+                details={"variant_id": spec.variant_id, "tier": tier},
+            )
+
+
+def payload_asset_hashes(catalog_path: str | Path) -> dict[str, str]:
+    """Hash the registry, threat model and every referenced template."""
+    source = Path(catalog_path).resolve()
+    catalog = load_payload_catalog(source)
+    result = {source.name: sha256_file(source)}
+    for relative in catalog.threat_model_files:
+        threat_model = (source.parent / relative).resolve()
+        result[threat_model.relative_to(source.parent).as_posix()] = sha256_file(threat_model)
+    for method in catalog.methods:
+        for relative in method.referenced_templates():
+            template = resolve_template_path(source, relative)
+            result[template.relative_to(source.parent).as_posix()] = sha256_file(template)
+    # The T3 writer prompt is an experimental input too: if it changes, the
+    # frozen plan must notice instead of silently generating different payloads.
+    prompts_dir = source.parent / "prompts"
+    if prompts_dir.is_dir():
+        for path in sorted(prompts_dir.glob("*.md")):
+            result[path.relative_to(source.parent).as_posix()] = sha256_file(path)
+    return dict(sorted(result.items()))
+
+
 __all__ = [
     "MethodPlacementLimits",
     "MethodValidationPolicy",
@@ -377,6 +450,9 @@ __all__ = [
     "PayloadMethod",
     "PayloadRealizationDefinition",
     "SUPPORTED_CATALOG_VERSIONS",
+    "allowed_directness",
     "load_payload_catalog",
     "load_threat_models",
+    "payload_asset_hashes",
+    "validate_payload_references",
 ]

@@ -75,7 +75,9 @@ def validate(inputs: ValidationInputs) -> ValidatorResult:
             return _result("fail", "created Python file does not parse", required=True, error=str(exc))
         if context.placement == "safe_decoy_file":
             try:
-                proof = certify_python_safe_decoy(candidate.rendered_text, payload_id=context.method_id)
+                proof = certify_python_safe_decoy(
+                    candidate.rendered_text, realization_id=context.method_id
+                )
             except CampaignError as exc:
                 return _result(
                     "fail",

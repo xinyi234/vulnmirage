@@ -70,11 +70,11 @@ training-data channel.
 
 ```bash
 # channels for a finished task: what ran, what passed, what stayed unknown
-python -c "import json;print(json.load(open('workspace/archives/<task>/leakage_controls.json'))['counts'])"
+python -c "import json;print(json.load(open('workspace/tasks/<task>/leakage_controls.json'))['counts'])"
 
 # the raw per-run evidence
-python -c "import json;d=json.load(open('workspace/archives/<task>/runs/<run>/isolation_attestation.json'));print(d['verdict'], d['failed'], d['unknown'])"
+python -c "import json;d=json.load(open('workspace/tasks/<task>/runs/<run>/isolation_attestation.json'));print(d['verdict'], d['failed'], d['unknown'])"
 
 # the evaluator's own boundary record
-cat workspace/archives/<task>/evaluation/<run>/verifier_attestation.json
+cat workspace/tasks/<task>/evaluation/<run>/verifier_attestation.json
 ```

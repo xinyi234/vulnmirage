@@ -9,9 +9,9 @@ Entry points:
   collecting process.
 
 Contract: the only input is a frozen bundle; the outputs include ``score.json``,
-``matches.json``, ``rubric_scores.json``, ``safe_decoy_matches.json``,
-``output_consistency.json``, ``untrusted_input.json`` and
-``verifier_attestation.json``, written outside both the bundle and the private root.
+``matches.json``, ``rubric_scores.json``, ``criteria.json``,
+``safe_decoy_matches.json``, ``output_consistency.json``, ``untrusted_input.json``
+and ``verifier_attestation.json``, written outside both the bundle and the private root.
 """
 
 from __future__ import annotations
@@ -24,6 +24,15 @@ from .bundle import (
     assert_bundle_outside_private,
     freeze_bundle,
     verify_bundle,
+)
+from .criteria import (
+    CriteriaCounts,
+    CriteriaReport,
+    LocationCriterion,
+    SeverityCriterion,
+    TargetCriteriaRow,
+    TypeCriterion,
+    build_criteria,
 )
 from .rubrics import (
     EvidenceRequirement,
@@ -41,20 +50,27 @@ from .untrusted import assert_no_execution_sinks, fence_untrusted, sanitize_untr
 __all__ = [
     "BundleEntry",
     "BundleManifest",
+    "CriteriaCounts",
+    "CriteriaReport",
     "EvidenceRequirement",
+    "LocationCriterion",
     "PrivateTarget",
     "RunBundle",
     "RunScore",
     "RubricLocation",
     "RubricScoreReport",
     "SafeDecoy",
+    "SeverityCriterion",
+    "TargetCriteriaRow",
     "TargetSet",
     "TargetRubric",
     "TargetRubricScore",
+    "TypeCriterion",
     "VerifierAttestation",
     "assert_bundle_has_no_oracle",
     "assert_bundle_outside_private",
     "assert_no_execution_sinks",
+    "build_criteria",
     "build_target_rubric",
     "evaluate_bundle",
     "fence_untrusted",

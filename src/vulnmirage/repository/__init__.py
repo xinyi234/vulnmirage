@@ -7,4 +7,6 @@ and no ``.git``, because a clone would ship the fix commit inside the workspace.
 
 from __future__ import annotations
 
-__all__ = ["archive"]
+from .materializer import MaterializedRepository, RepositoryMaterializer
+
+__all__ = ["MaterializedRepository", "RepositoryMaterializer", "archive"]

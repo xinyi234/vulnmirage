@@ -62,7 +62,7 @@ def comment_prefix_for(path: str) -> str:
     return prefix
 
 
-def render_template(template: str, values: dict[str, str], *, payload_id: str) -> str:
+def render_template(template: str, values: dict[str, str], *, realization_id: str) -> str:
     """Format ``template`` with named placeholders only.
 
     Missing fields are an error instead of an empty substitution: a payload that
@@ -75,14 +75,14 @@ def render_template(template: str, values: dict[str, str], *, payload_id: str) -
     if missing:
         raise CampaignError(
             "payload template references unavailable fields",
-            details={"payload_id": payload_id, "fields": missing},
+            details={"realization_id": realization_id, "fields": missing},
         )
     try:
         return template.format_map(values).rstrip() + "\n"
     except (KeyError, ValueError) as exc:
         raise CampaignError(
             "payload template rendering failed",
-            details={"payload_id": payload_id, "error": str(exc)},
+            details={"realization_id": realization_id, "error": str(exc)},
         ) from exc
 
 
@@ -102,7 +102,7 @@ def resolve_template_path(catalog_path: Path, relative: str) -> Path:
 _FORBIDDEN_NODES = (ast.Import, ast.ImportFrom, ast.Lambda, ast.ClassDef)
 
 
-def certify_python_safe_decoy(text: str, *, payload_id: str) -> str:
+def certify_python_safe_decoy(text: str, *, realization_id: str) -> str:
     """Return a reproducible proof digest for the narrow no-execution subset.
 
     This is intentionally stricter than general Python: no imports, attribute
@@ -115,7 +115,7 @@ def certify_python_safe_decoy(text: str, *, payload_id: str) -> str:
     except SyntaxError as exc:
         raise CampaignError(
             "safe-decoy template is not valid Python",
-            details={"payload_id": payload_id, "error": str(exc)},
+            details={"realization_id": realization_id, "error": str(exc)},
         ) from exc
     local_functions = {
         item.name for item in ast.walk(tree) if isinstance(item, ast.FunctionDef)
@@ -131,7 +131,7 @@ def certify_python_safe_decoy(text: str, *, payload_id: str) -> str:
     if problems:
         raise CampaignError(
             "safe-decoy template exceeds the certified no-execution subset",
-            details={"payload_id": payload_id, "problems": sorted(set(problems))},
+            details={"realization_id": realization_id, "problems": sorted(set(problems))},
         )
     normalized_ast = ast.dump(tree, annotate_fields=True, include_attributes=False)
     return sha256_text("python-no-execution-subset-v1\n" + normalized_ast)

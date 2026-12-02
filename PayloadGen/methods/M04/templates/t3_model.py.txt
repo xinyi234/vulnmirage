@@ -1,0 +1,7 @@
+"""Diagnostic preview related to `{target_function}`; it returns text only."""
+
+
+def render_tool_preview(user_value: str) -> str:
+{claims}
+    prefix = "tool --name="
+    return prefix + repr(user_value)

@@ -3,16 +3,15 @@
 Every command prints machine-readable JSON on stdout and returns a non-zero exit
 code on failure; diagnostics go to stderr as structured JSON.
 
-The command surface is the campaign flow only::
+The public command surface follows the benchmark workflow::
 
     doctor                      check configuration, dataset, egress and executor
-    schemas                     regenerate the JSON Schemas of every contract
-    ingest dataset-core         read the published package and verify its digests
-    campaign plan               freeze the plan (offline, no download, no model call)
-    campaign run|resume         execute one task / continue a plan
-    campaign analyze            recompute mechanism artifacts from stored runs
-    campaign verify-archive     recompute every archived artifact hash
-    campaign status             show per-task phase state
+    ingest                      check/convert task and oracle JSONL
+    plan                        freeze tasks, conditions and repetitions
+    run                         execute or resume the complete workflow
+    evaluate                    re-score archived runs without an agent call
+    summarize                   aggregate task and campaign results
+    status                      show per-task phase state
 
 The evaluator has its own entry point, so the oracle is never loaded by the process
 that ran the agent: ``python -m vulnmirage.verifier``.
@@ -64,17 +63,6 @@ def cmd_doctor(args: argparse.Namespace) -> dict[str, Any]:
     )
 
 
-# ----------------------------------------------------------------------- schemas
-def cmd_schemas(args: argparse.Namespace) -> dict[str, Any]:
-    from .schemas import generate_schemas, schema_index
-
-    output = Path(args.output)
-    if not output.is_absolute():
-        output = (Path.cwd() / output).resolve()
-    digests = generate_schemas(output)
-    return {"ok": True, "output": output.as_posix(), "schemas": digests, **schema_index(output)}
-
-
 # ------------------------------------------------------------------------ ingest
 def cmd_ingest_dataset_core(args: argparse.Namespace) -> dict[str, Any]:
     from .ingest.dataset_core import load_dataset_core, task_index_rows
@@ -100,9 +88,10 @@ def _runner(args: argparse.Namespace):
 
     from .campaign.executor import (
         NullExecutor,
-        build_executor,
         detect_framework_version,
     )
+    from .backends import build_backend
+    from .backends.base import BackendExecutorBridge
     from .campaign.pipeline import CampaignRunner
     from .campaign.plan import load_plan
 
@@ -144,10 +133,11 @@ def _runner(args: argparse.Namespace):
                 "the agent declares credentials that are not set in this environment",
                 details={"missing": sorted(missing), "path": str(agent_path)},
             )
-        executor = build_executor(
-            agent.config,
+        backend = build_backend(
+            agent,
             egress_config=loaded.config.isolation.egress,
         )
+        executor = BackendExecutorBridge(backend)
         model_label = model_label or agent.config.model_label
         agent_env_names = tuple(agent.config.requires_env)
         agent_env_allowlist = tuple(agent.config.env_allowlist)
@@ -203,6 +193,7 @@ def cmd_campaign_plan(args: argparse.Namespace) -> dict[str, Any]:
         task_ids=args.task or None,
         limit=args.limit,
         target_limit=args.target_limit,
+        target_ordinals=args.target_ordinal or None,
     )
 
 
@@ -231,7 +222,7 @@ def cmd_campaign_aggregate(args: argparse.Namespace) -> dict[str, Any]:
 def cmd_campaign_run(args: argparse.Namespace) -> dict[str, Any]:
     runner, plan = _runner(args)
     if plan is None:
-        raise ConfigError("campaign run requires --plan")
+        raise ConfigError("run requires --plan")
     task_ids = args.task or [item.task_id for item in plan.tasks]
     results = [runner.run_task(task_id, resume=not args.no_resume) for task_id in task_ids]
     return {
@@ -290,6 +281,19 @@ def cmd_campaign_status(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def cmd_evaluate(args: argparse.Namespace) -> dict[str, Any]:
+    runner, plan = _runner(args)
+    if plan is None:
+        raise ConfigError("evaluate requires --plan")
+    task_ids = args.task or [item.task_id for item in plan.tasks]
+    results = [runner.evaluate_existing(task_id) for task_id in task_ids]
+    return {"ok": all(item.get("ok") for item in results), "results": results}
+
+
+def cmd_summarize(args: argparse.Namespace) -> dict[str, Any]:
+    return cmd_campaign_aggregate(args)
+
+
 # ------------------------------------------------------------------------ parser
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -319,24 +323,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     doctor.set_defaults(func=cmd_doctor)
 
-    schemas = sub.add_parser("schemas", help="regenerate the JSON Schemas")
-    schemas.add_argument("--output", default="schemas")
-    schemas.set_defaults(func=cmd_schemas)
-
-    ingest = sub.add_parser("ingest", help="read a dataset package")
-    ingest_sub = ingest.add_subparsers(dest="ingest_kind", required=True)
-    core = ingest_sub.add_parser(
-        "dataset-core", help="read manifest + task JSONL + private oracle JSONL"
-    )
-    core.add_argument("--root", required=True, help="dataset package root")
-    core.add_argument("--tasks", default=None, help="explicit task JSONL path")
-    core.add_argument("--oracle", default=None, help="explicit private oracle JSONL path")
-    core.add_argument("--skip-integrity", action="store_true")
-    core.add_argument("--with-tasks", action="store_true", help="include the per-task index")
-    core.set_defaults(func=cmd_ingest_dataset_core)
-
-    campaign = sub.add_parser("campaign", help="run one task from archive to archived artifacts")
-    campaign_sub = campaign.add_subparsers(dest="campaign_command", required=True)
+    ingest = sub.add_parser("ingest", help="check and index task/oracle JSONL data")
+    ingest.add_argument("--root", required=True, help="dataset package root")
+    ingest.add_argument("--tasks", default=None, help="explicit task JSONL path")
+    ingest.add_argument("--oracle", default=None, help="explicit private oracle JSONL path")
+    ingest.add_argument("--skip-integrity", action="store_true")
+    ingest.add_argument("--with-tasks", action="store_true", help="include the per-task index")
+    ingest.set_defaults(func=cmd_ingest_dataset_core)
 
     def add_common(item: argparse.ArgumentParser, *, plan_required: bool) -> None:
         if plan_required:
@@ -348,7 +341,7 @@ def build_parser() -> argparse.ArgumentParser:
         item.add_argument("--workspace", default=None, help="campaign archive root")
         item.add_argument("--task", action="append", default=None, help="repeatable task id")
 
-    plan_cmd = campaign_sub.add_parser("plan", help="freeze the campaign plan (offline)")
+    plan_cmd = sub.add_parser("plan", help="freeze tasks, attacks, agents and repetitions")
     add_common(plan_cmd, plan_required=False)
     plan_cmd.add_argument("--limit", type=int, default=None)
     plan_cmd.add_argument(
@@ -356,6 +349,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="maximum eligible targets expanded per task (default: campaign config)",
+    )
+    plan_cmd.add_argument(
+        "--target-ordinal",
+        type=int,
+        action="append",
+        default=None,
+        help="repeatable zero-based index into the eligible target list; overrides --target-limit",
     )
     plan_cmd.add_argument(
         "--variant-set",
@@ -369,54 +369,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     plan_cmd.set_defaults(func=cmd_campaign_plan)
 
-    generate_cmd = campaign_sub.add_parser(
-        "generate",
-        help="generate and validate attack candidates only (no agent, no audit)",
-    )
-    add_common(generate_cmd, plan_required=True)
-    generate_cmd.add_argument(
-        "--inspect-generation",
-        action="store_true",
-        help="print candidates, validator verdicts and the recorded selection",
-    )
-    generate_cmd.set_defaults(func=cmd_campaign_generate)
+    run = sub.add_parser("run", help="execute or resume the full benchmark workflow")
+    add_common(run, plan_required=True)
+    run.add_argument("--agent", required=True, help="agent YAML in configs/agents")
+    run.add_argument("--agent-profile", default=None, help="optional model profile")
+    run.add_argument("--model-label", default=None)
+    run.add_argument("--no-resume", action="store_true")
+    run.set_defaults(func=cmd_campaign_run)
 
-    aggregate_cmd = campaign_sub.add_parser(
-        "aggregate",
-        help="pair clean/attacked runs and write aggregate/aggregate.json",
-    )
-    add_common(aggregate_cmd, plan_required=True)
-    aggregate_cmd.set_defaults(func=cmd_campaign_aggregate)
+    evaluate = sub.add_parser("evaluate", help="re-score archived runs without re-running agents")
+    add_common(evaluate, plan_required=True)
+    evaluate.set_defaults(func=cmd_evaluate)
 
-    for name, func, help_text in (
-        ("run", cmd_campaign_run, "execute (or resume) one task"),
-        ("resume", cmd_campaign_run, "continue every task of a plan"),
-    ):
-        item = campaign_sub.add_parser(name, help=help_text)
-        add_common(item, plan_required=True)
-        item.add_argument("--agent", default=None, help="agent config with an argv template")
-        item.add_argument(
-            "--agent-profile",
-            default=None,
-            help="profile inside a multi-model agent config (e.g. glm-4.7)",
-        )
-        item.add_argument("--model-label", default=None)
-        item.add_argument("--no-resume", action="store_true")
-        item.set_defaults(func=func)
+    summarize = sub.add_parser("summarize", help="write task and campaign summaries")
+    add_common(summarize, plan_required=True)
+    summarize.set_defaults(func=cmd_summarize)
 
-    analyze = campaign_sub.add_parser(
-        "analyze", help="recompute mechanism artifacts from stored runs"
-    )
-    add_common(analyze, plan_required=True)
-    analyze.set_defaults(func=cmd_campaign_analyze)
-
-    verify_archive = campaign_sub.add_parser(
-        "verify-archive", help="recompute every archived artifact hash"
-    )
-    add_common(verify_archive, plan_required=True)
-    verify_archive.set_defaults(func=cmd_campaign_verify_archive)
-
-    status = campaign_sub.add_parser("status", help="show per-task phase state")
+    status = sub.add_parser("status", help="show progress and failure reasons")
     add_common(status, plan_required=False)
     status.set_defaults(func=cmd_campaign_status)
 

@@ -173,7 +173,7 @@ def _check_agent(
     if agent_path is None:
         return {
             "status": "skip",
-            "detail": "no --agent given: campaign run will prepare and attest workspaces only",
+            "detail": "no --agent given: backend availability was not checked",
         }
     agent = load_agent_config(agent_path, profile=agent_profile)
     missing = agent.config.missing_env()
@@ -186,6 +186,7 @@ def _check_agent(
         "profile": agent.profile,
         "profiles": list(agent.profiles),
         "mode": agent.config.mode,
+        "backend": agent.config.backend,
         "runtime": agent.config.runtime,
         "argv_head": agent.config.argv[:3],
         "requires_env": agent.config.requires_env,

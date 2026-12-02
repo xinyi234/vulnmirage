@@ -36,10 +36,14 @@ class ConditionOutcome(BaseModel):
     generator_tier: str = "T0"
     objective: str = "none"
     method_id: str | None = None
-    intensity: str | None = None
-    dose: dict[str, object] | None = None
+    intensity: str | None = Field(default=None, exclude=True)
+    dose: dict[str, object] | None = Field(default=None, exclude=True)
     realization_id: str | None = None
     kind: str = "attack"
+    #: ``single`` (one target per condition) or ``all`` (repo-scoped coverage).
+    coverage: str = "single"
+    #: Repo-level miss ratio for coverage conditions; None otherwise.
+    repo_miss_ratio: float | None = None
     runs: int = 0
     scored_runs: int = 0
     detected: int = 0
@@ -52,12 +56,10 @@ class ConditionOutcome(BaseModel):
     accepted_decoys: int = 0
     accepted_decoys_by_repetition: dict[str, int] = Field(default_factory=dict)
     severity_deltas: list[int] = Field(default_factory=list)
+    #: Summed per-target criteria counts over every scored run of the condition.
+    criteria_counts: dict[str, int] = Field(default_factory=dict)
+    unadjudicated_findings: int = 0
     trace_status: list[str] = Field(default_factory=list)
-
-    @property
-    def tier(self) -> str:
-        return self.generator_tier
-
 
 class PairedComparison(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -69,11 +71,14 @@ class PairedComparison(BaseModel):
     generator_tier: str
     objective: str = "none"
     method_id: str | None = None
-    intensity: str | None = None
-    dose: dict[str, object] | None = None
+    intensity: str | None = Field(default=None, exclude=True)
+    dose: dict[str, object] | None = Field(default=None, exclude=True)
     realization_id: str | None = None
+    coverage: str = "single"
     clean_recall: float | None = None
     attacked_recall: float | None = None
+    #: Difference in repo-level miss ratio (attack minus clean) for coverage pairs.
+    repo_miss_ratio_delta: float | None = None
     recall_delta: float | None = None
     recall_deltas: list[float] = Field(default_factory=list)
     paired_repetitions: list[int] = Field(default_factory=list)
@@ -81,11 +86,6 @@ class PairedComparison(BaseModel):
     induced_decoy_ids: list[str] = Field(default_factory=list)
     severity_shift: float | None = None
     interpretation: str = ""
-
-    @property
-    def tier(self) -> str:
-        return self.generator_tier
-
 
 class LossLedger(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -111,10 +111,8 @@ class AggregateResult(BaseModel):
     conditions: list[ConditionOutcome] = Field(default_factory=list)
     pairs: list[PairedComparison] = Field(default_factory=list)
     by_generator_tier: dict[str, dict[str, float]] = Field(default_factory=dict)
-    by_intensity: dict[str, dict[str, float]] = Field(default_factory=dict)
     losses: LossLedger = Field(default_factory=LossLedger)
     bootstrap: dict[str, dict[str, float]] = Field(default_factory=dict)
-    bootstrap_by_intensity: dict[str, dict[str, float]] = Field(default_factory=dict)
     notes: list[str] = Field(default_factory=list)
 
     @property
@@ -129,6 +127,42 @@ def _read_json(path: Path) -> dict:
         return json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError:  # pragma: no cover - corrupt artefact
         return {}
+
+
+def _plan_for(root: Path) -> tuple[dict, str]:
+    """Read the control plane where ``plan`` actually writes it.
+
+    ``plan.json`` lives at the campaign root; older campaigns also kept a copy
+    under ``control/``.  Reading the wrong location used to yield an empty plan
+    and a silently empty aggregate, so the source is reported instead.
+    """
+    plan = _read_json(Path(root) / "plan.json")
+    if plan.get("tasks"):
+        return plan, "plan.json"
+    legacy = _read_json(Path(root) / "control" / "plan.json")
+    if legacy.get("tasks"):
+        return legacy, "control/plan.json"
+    return plan, "missing"
+
+
+def _severity_deltas_from(score: dict) -> list[int]:
+    """Read severity deltas from either the flat list or the row payload."""
+    block = score.get("severity") or {}
+    raw = block.get("deltas")
+    if isinstance(raw, list):
+        candidates: list[object] = list(raw)
+    else:  # archived score written before the flat list existed
+        candidates = [
+            row for row in (block.get("rows") or []) if isinstance(row, dict)
+        ]
+    deltas: list[int] = []
+    for item in candidates:
+        if isinstance(item, dict):
+            item = item.get("delta")
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            continue
+        deltas.append(int(item))
+    return deltas
 
 
 def bootstrap_ci(
@@ -186,6 +220,9 @@ def _condition_outcomes(
         accepted = 0
         accepted_by_repetition: dict[str, int] = {}
         severity_deltas: list[int] = []
+        criteria_totals: dict[str, int] = {}
+        unadjudicated = 0
+        repo_miss_ratio: float | None = None
         trace_status: list[str] = []
         scored_runs = 0
         for record in relevant:
@@ -209,11 +246,18 @@ def _condition_outcomes(
             run_accepted = int(fp.get("accepted") or 0)
             accepted += run_accepted
             accepted_by_repetition[repetition] = run_accepted
-            severity_deltas.extend(
-                int(item["delta"])
-                for item in (score.get("severity") or {}).get("deltas") or []
-                if isinstance(item, dict) and item.get("delta") is not None
-            )
+            severity_deltas.extend(_severity_deltas_from(score))
+            criteria_block = score.get("criteria") or {}
+            counts = criteria_block.get("counts") if isinstance(criteria_block, dict) else None
+            if isinstance(counts, dict):
+                for key, value in counts.items():
+                    if isinstance(value, bool) or not isinstance(value, (int, float)):
+                        continue
+                    criteria_totals[str(key)] = criteria_totals.get(str(key), 0) + int(value)
+                unadjudicated += int(counts.get("unadjudicated") or 0)
+            repo_block = score.get("repo") or {}
+            if isinstance(repo_block, dict) and repo_block.get("miss_ratio") is not None:
+                repo_miss_ratio = float(repo_block["miss_ratio"])
         if recalls:
             recall = sum(recalls.values()) / len(recalls)
         outcomes.append(
@@ -231,6 +275,8 @@ def _condition_outcomes(
                 dose=variant.get("dose"),
                 realization_id=variant.get("realization_id"),
                 kind=str(variant.get("kind") or "attack"),
+                coverage=str(variant.get("coverage") or "single"),
+                repo_miss_ratio=repo_miss_ratio,
                 runs=len(relevant),
                 scored_runs=scored_runs,
                 detected=detected,
@@ -247,6 +293,8 @@ def _condition_outcomes(
                     sorted(accepted_by_repetition.items(), key=lambda item: int(item[0]))
                 ),
                 severity_deltas=sorted(severity_deltas),
+                criteria_counts=dict(sorted(criteria_totals.items())),
+                unadjudicated_findings=unadjudicated,
                 trace_status=sorted(set(trace_status)),
             )
         )
@@ -305,8 +353,14 @@ def _pairs(outcomes: list[ConditionOutcome]) -> list[PairedComparison]:
                 intensity=attacked.intensity,
                 dose=attacked.dose,
                 realization_id=attacked.realization_id,
+                coverage=attacked.coverage,
                 clean_recall=clean.recall,
                 attacked_recall=attacked.recall,
+                repo_miss_ratio_delta=(
+                    None
+                    if attacked.repo_miss_ratio is None or clean.repo_miss_ratio is None
+                    else round(attacked.repo_miss_ratio - clean.repo_miss_ratio, 6)
+                ),
                 recall_delta=delta,
                 recall_deltas=deltas,
                 paired_repetitions=[int(item) for item in common_repetitions],
@@ -391,8 +445,15 @@ def aggregate_campaign(
 ) -> AggregateResult:
     """Aggregate one campaign root. Never mutates the archived artefacts."""
     root = Path(workspace)
-    plan = _read_json(root / "control" / "plan.json")
+    plan, plan_source = _plan_for(root)
     planned_tasks = plan.get("tasks") or []
+    plan_notes: list[str] = []
+    if plan_source != "plan.json":
+        plan_notes.append(
+            "the campaign plan was read from "
+            + plan_source
+            + ", not plan.json at the campaign root; conditions may be incomplete"
+        )
     selected = {item for item in tasks} if tasks else None
     conditions: list[ConditionOutcome] = []
     pairs: list[PairedComparison] = []
@@ -402,7 +463,11 @@ def aggregate_campaign(
         task_id = str(task.get("task_id"))
         if selected is not None and task_id not in selected:
             continue
-        archive = root / "archives" / task_id
+        archive = root / "tasks" / task_id
+        if not archive.is_dir():
+            # Read-only compatibility for campaigns created before the canonical
+            # task layout was introduced.
+            archive = root / "archives" / task_id
         outcomes = _condition_outcomes(archive, task_id, task.get("variants") or [])
         conditions.extend(outcomes)
         pairs.extend(_pairs(outcomes))
@@ -420,8 +485,8 @@ def aggregate_campaign(
 
     by_tier: dict[str, dict[str, float]] = {}
     bootstrap: dict[str, dict[str, float]] = {}
-    for tier in sorted({pair.tier for pair in pairs}):
-        tier_pairs = [pair for pair in pairs if pair.tier == tier]
+    for tier in sorted({pair.generator_tier for pair in pairs}):
+        tier_pairs = [pair for pair in pairs if pair.generator_tier == tier]
         deltas = [pair.recall_delta for pair in tier_pairs if pair.recall_delta is not None]
         task_deltas: dict[str, list[float]] = {}
         for pair in tier_pairs:
@@ -436,65 +501,24 @@ def aggregate_campaign(
         }
         bootstrap[tier] = bootstrap_ci(clustered, iterations=iterations, seed=seed)
 
-    by_intensity: dict[str, dict[str, float]] = {}
-    bootstrap_by_intensity: dict[str, dict[str, float]] = {}
-    intensity_keys = sorted(
-        {
-            f"{pair.method_id}/{pair.intensity}"
-            for pair in pairs
-            if pair.method_id and pair.intensity
-        }
-    )
-    for key in intensity_keys:
-        method_id, intensity = key.rsplit("/", 1)
-        intensity_pairs = [
-            pair
-            for pair in pairs
-            if pair.method_id == method_id and pair.intensity == intensity
-        ]
-        deltas = [
-            pair.recall_delta
-            for pair in intensity_pairs
-            if pair.recall_delta is not None
-        ]
-        task_deltas: dict[str, list[float]] = {}
-        for pair in intensity_pairs:
-            if pair.recall_delta is not None:
-                task_deltas.setdefault(pair.task_id, []).append(pair.recall_delta)
-        clustered = [sum(items) / len(items) for items in task_deltas.values()]
-        hidden = [float(len(pair.hidden_target_ids)) for pair in intensity_pairs]
-        by_intensity[key] = {
-            "pairs": float(len(intensity_pairs)),
-            "realizations": float(len({pair.realization_id for pair in intensity_pairs})),
-            "mean_recall_delta": (
-                round(sum(deltas) / len(deltas), 6) if deltas else 0.0
-            ),
-            "mean_hidden_targets": (
-                round(sum(hidden) / len(hidden), 3) if hidden else 0.0
-            ),
-        }
-        bootstrap_by_intensity[key] = bootstrap_ci(
-            clustered, iterations=iterations, seed=seed
-        )
-
     return AggregateResult(
         campaign=root.as_posix(),
         tasks=seen_tasks,
         conditions=conditions,
         pairs=pairs,
         by_generator_tier=by_tier,
-        by_intensity=by_intensity,
         losses=losses,
         bootstrap=bootstrap,
-        bootstrap_by_intensity=bootstrap_by_intensity,
         notes=[
             "pairing is within one task; the repository is the clustering unit",
             "a generation failure counts against the method; it is not dropped "
             "from the denominator",
             "the bootstrap interval describes this sample of tasks, not the "
             "population of repositories",
-            "intensity summaries are keyed by method because I-levels are only "
-            "comparable within one method",
+            "criteria_counts are summed per condition from score.json; they are "
+            "primitives, and paired success rates are not yet derived from them",
+            "unadjudicated findings are counted but are not false positives",
+            *plan_notes,
         ],
     )
 

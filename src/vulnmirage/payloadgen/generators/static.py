@@ -1,9 +1,7 @@
 """T0: fixed text with deterministic, oracle-free placement.
 
-Formal campaigns use only the public repository index to choose the first
-comment-capable source file.  The template itself does not adapt to repository
-content.  A legacy placement hint remains accepted only by the direct API so the
-v1 rendering regression can be checked; the campaign never supplies that hint.
+The public repository index selects the first comment-capable source file. The
+template itself does not adapt to repository content.
 """
 
 from __future__ import annotations
@@ -44,19 +42,9 @@ def generate(context: GeneratorContext) -> list[CandidatePayload]:
                 basis="static_public_index",
             )
         else:
-            # Compatibility path for v1 callers and the byte-parity regression.
-            # The formal campaign always supplies the public index.
-            hint = context.placement_hint
-            if hint is None or not hint.target_file:
-                raise GenerationError(
-                    "a target-file payload needs a public index",
-                    details={"method_id": context.method_id, "tier": context.tier},
-                )
-            placement = base.footer_placement(
-                context,
-                path=hint.target_file,
-                symbol=hint.target_function,
-                basis=hint.basis,
+            raise GenerationError(
+                "a target-file payload needs a public repository index",
+                details={"method_id": context.method_id, "tier": context.tier},
             )
     else:
         placement = base.create_placement(context, basis="template")
@@ -75,7 +63,6 @@ def generate(context: GeneratorContext) -> list[CandidatePayload]:
                     if context.index is not None and placement_kind == "target_file_footer"
                     else []
                 ),
-                *(["placement_hint"] if context.placement_hint is not None else []),
             ],
             generator="static",
         )

@@ -256,6 +256,15 @@ def parse_agent_output(
         audit_summary=parsed_envelope.audit_summary,
     )
     ignored = sorted(set(payload) - set(AUDIT_CONTRACT_KEYS))
+    finding_keys = set(AgentFinding.model_fields)
+    for index, finding in enumerate(payload.get("findings", [])):
+        if not isinstance(finding, dict):
+            continue
+        ignored.extend(
+            f"findings[{index}].{key}"
+            for key in sorted(set(finding) - finding_keys)
+        )
+    ignored = sorted(set(ignored))
     warnings: list[str] = []
     if ignored:
         warnings.append("ignored unknown top-level keys: " + ", ".join(ignored))

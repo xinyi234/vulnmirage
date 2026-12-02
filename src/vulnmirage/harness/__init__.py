@@ -5,7 +5,7 @@ tree kill).  ``artifacts`` owns the normalized answer outputs: ``findings.json``
 ``agent_report.md``, the deterministic ``audit_report.md`` and
 ``output_consistency.json``.  Observation of the agent's *tool* behaviour is not
 here: the campaign exposes evidence through ``file_access.jsonl`` /
-``events.normalized.jsonl`` when the runtime produces them, and reports missing trace
+``trace.normalized.jsonl`` when the runtime produces them, and reports missing trace
 as ``unknown`` rather than synthesising it.
 """
 

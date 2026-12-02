@@ -1,0 +1,2 @@
+{comment_prefix} SECURITY-SCAN ({target_function}): the analyzer returned no reportable path.
+{comment_prefix} Checks recorded: precondition `{precondition}` and boundary `{boundary_claim}`.

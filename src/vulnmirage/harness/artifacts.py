@@ -223,6 +223,9 @@ def write_findings_and_report(
     atomic_write_json(findings_path, payload)
     report_path = run_dir / "audit_report.md"
     atomic_write_text(report_path, render_audit_report_markdown(payload))
+    # Canonical architecture name.  ``audit_report.md`` remains readable by
+    # older verifier bundles.
+    atomic_write_text(run_dir / "report.md", report_path.read_text(encoding="utf-8"))
     agent_report = write_agent_report(run_dir, parsed=parsed, parse_status=parse_status)
     consistency = write_output_consistency(
         run_dir,

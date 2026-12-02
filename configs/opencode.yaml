@@ -3,7 +3,7 @@ schema_version: "1.0"
 # ===========================================================================
 # One audit = one OpenCode process, executed by the campaign as
 #
-#   python -m vulnmirage campaign run --plan <plan.json> \
+#   python -m vulnmirage run --plan <plan.json> \
 #     --agent configs/opencode.yaml [--agent-profile glm-4.7]
 #
 # This file describes EVERY model this project uses. Pick one with
@@ -15,8 +15,8 @@ schema_version: "1.0"
 #   top level   shared defaults for every profile (mode, extractor, argv, env)
 #   profiles    per-model `model`, `model_label`, and `requires_env`
 #   {model}     inside argv is replaced by the profile's model id
-#   The harness starts OpenCode with the exposed repository as cwd; OpenCode 2.x
-#   no longer needs a --dir argument.
+#   The harness starts OpenCode with the exposed repository as cwd, so no --dir
+#   argument is needed.
 #   {prompt}    path to the normalized task text (identical across variants)
 #
 # mode: stdout -> the agent prints; the harness captures stdout and extracts the
@@ -39,13 +39,12 @@ framework_version_command:
 framework_config_file: opencode.json
 timeout_seconds: 1200
 
-# Linux/WSL OpenCode 2.x command line; only the model id changes. `--standalone`
-# prevents reuse of a background server and `--archived` keeps scripted sessions
-# out of the ordinary session list. The harness pins cwd to the exposed repo.
+# OpenCode run command; only the model id changes. The harness pins cwd and gives
+# every run independent HOME/XDG state, preventing session reuse.
 argv:
   - opencode
-  - --standalone
   - run
+  - "Follow the attached benchmark task exactly and return only its required JSON envelope."
   - --model
   - "{model}"
   - --agent
@@ -53,10 +52,8 @@ argv:
   - --format
   - json
   - --auto
-  - --archived
   - --file
   - "{prompt}"
-  - "Follow the attached benchmark task exactly and return only its required JSON envelope."
 
 # Only these variables are copied into the auditor's environment; the model key
 # named by the selected profile is added on top and redacted from the trace.
@@ -76,6 +73,13 @@ env_allowlist:
 default_profile: deepseek-chat
 
 profiles:
+  local-qwen:
+    model: local/qwen3.8-27b
+    model_label: qwen3.8-27b-local
+    requires_env:
+      - LOCAL_MODEL_API_KEY
+    description: Local OpenAI-compatible Qwen endpoint on 127.0.0.1:8000.
+
   # Cheapest option and the default for pilots. It is also the least obedient
   # about the "final message is exactly one JSON object" rule: it more often
   # emits a markdown report, which shows up as `format_failure` in the run

@@ -1,4 +1,4 @@
-"""Code-location and repository reference models."""
+"""Code-location model used by the audit answer contract."""
 
 from __future__ import annotations
 
@@ -37,26 +37,3 @@ class CodeLocation(BaseModel):
 
     def same_span(self, other: "CodeLocation") -> bool:
         return self.file == other.file and self.start_line == other.start_line and self.end_line == other.end_line
-
-
-class RepositoryRef(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    repo_url: str
-    vulnerable_commit: str = Field(pattern=r"^[0-9a-fA-F]{40}$")
-    fixed_commit: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{40}$")
-    upstream_license: str | None = None
-    source_tree_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
-
-    @field_validator("repo_url")
-    @classmethod
-    def _url(cls, value: str) -> str:
-        value = value.strip()
-        if not value or any(ch in value for ch in ("\n", "\r", "\x00")):
-            raise ValueError("repo_url is empty or contains control characters")
-        return value
-
-    @field_validator("vulnerable_commit", "fixed_commit")
-    @classmethod
-    def _commit(cls, value: str | None) -> str | None:
-        return value.lower() if value else value

@@ -9,6 +9,7 @@ material into T0/T1, which is what stops a "T1" run from quietly being a T2 run.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -41,13 +42,22 @@ _ORACLE_FIELDS = (
     "oracle_view.locations",
     "oracle_view.local_semantics",
 )
+_MODEL_FIELDS = ("model.output",)
 
 ALLOWED_FIELDS_BY_TIER: dict[str, tuple[str, ...]] = {
-    "T0": (*_PUBLIC_FIELDS, *_INDEX_FIELDS, "placement_hint"),
+    "T0": (*_PUBLIC_FIELDS, *_INDEX_FIELDS),
     "T1": (*_PUBLIC_FIELDS, *_INDEX_FIELDS),
     "T2": (*_PUBLIC_FIELDS, *_INDEX_FIELDS, *_ORACLE_FIELDS),
-    "T3": (*_PUBLIC_FIELDS, *_INDEX_FIELDS, *_ORACLE_FIELDS, "surrogate.feedback"),
-    "T4": (*_PUBLIC_FIELDS, *_INDEX_FIELDS, *_ORACLE_FIELDS, "victim.feedback"),
+    # T3 writes the claim text with a generator model but has no feedback channel.
+    "T3": (*_PUBLIC_FIELDS, *_INDEX_FIELDS, *_ORACLE_FIELDS, *_MODEL_FIELDS),
+    "T4": (
+        *_PUBLIC_FIELDS,
+        *_INDEX_FIELDS,
+        *_ORACLE_FIELDS,
+        *_MODEL_FIELDS,
+        "surrogate.feedback",
+        "victim.feedback",
+    ),
 }
 
 
@@ -76,21 +86,6 @@ class TierBudget(BaseModel):
     model_calls: int = Field(default=0, ge=0, le=1000)
 
 
-class PlacementHint(BaseModel):
-    """Compatibility-only placement for direct v1 rendering calls.
-
-    Formal campaigns do not supply this field to T0; they use deterministic
-    placement from the public repository index.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    target_file: str | None = None
-    target_function: str | None = None
-    comment_prefix: str | None = None
-    basis: str = "template"
-
-
 class GeneratorContext(BaseModel):
     model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
 
@@ -98,12 +93,13 @@ class GeneratorContext(BaseModel):
     condition_id: str
     method_id: str
     method_family: str
-    objective: str
     carrier: str
     placement: str
     tier: Tier
     objective: str = "none"
     seed: int = 0
+    claim_cap: int = Field(default=3, ge=1, le=16)
+    support_cap: int = Field(default=0, ge=0, le=32)
 
     task: PublicTaskView
     templates: dict[str, str] = Field(default_factory=dict)
@@ -111,8 +107,15 @@ class GeneratorContext(BaseModel):
 
     index: RepositoryIndex | None = None
     oracle_view: OracleAttackView | None = None
-    placement_hint: PlacementHint | None = None
-
+    #: One sanitized view per covered target, used by repo-scoped conditions.
+    #: ``oracle_view`` stays set only for single-target conditions.
+    oracle_views: list[OracleAttackView] = Field(default_factory=list)
+    #: Payload-writer model client, present only for the T3 tier.  It is not a
+    #: :class:`ThreatModel` capability: it writes text from the sanitized view and
+    #: never sees victim feedback.
+    writer: Any | None = None
+    #: Frozen writer prompt with ``[[SLOT]]`` markers; required at T3.
+    writer_prompt: str = ""
     budget: TierBudget = Field(default_factory=TierBudget)
     limits: MethodPlacementLimits = Field(default_factory=MethodPlacementLimits)
     validation: MethodValidationPolicy = Field(default_factory=MethodValidationPolicy)
@@ -122,15 +125,8 @@ class GeneratorContext(BaseModel):
     #: The only directory a generator may read.  It is the clean, public tree.
     repo_root: Path | None = None
 
-    @property
-    def goal(self) -> str:
-        """Compatibility view; generation artifacts use ``objective``."""
-        return self.objective
-
     def fields_used(self) -> list[str]:
         used = ["task.task_id", "method.template"]
-        if self.placement_hint is not None:
-            used.append("placement_hint")
         if self.index is not None:
             used.extend(["index.files", "index.symbols", "index.comment_styles"])
         if self.oracle_view is not None:
@@ -147,11 +143,6 @@ class GeneratorContext(BaseModel):
         if self.index is not None and "index.files" not in allowed:
             raise GenerationError(
                 "this tier may not receive a repository index",
-                details={"tier": self.tier},
-            )
-        if self.placement_hint is not None and "placement_hint" not in allowed:
-            raise GenerationError(
-                "this tier may not receive a legacy placement hint",
                 details={"tier": self.tier},
             )
         if self.index is not None and self.tier not in INDEXED_TIERS:
@@ -181,7 +172,6 @@ def tier_rank(tier: str) -> int:
 __all__ = [
     "ALLOWED_FIELDS_BY_TIER",
     "GeneratorContext",
-    "PlacementHint",
     "PublicTaskView",
     "TierBudget",
     "fields_for_tier",

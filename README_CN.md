@@ -131,10 +131,9 @@ VulnMirage 当前是 benchmark 实现与实验 harness，不是已发布的排�
 | :-- | --: |
 | 精确 commit 仓库任务 | 47 |
 | 私有漏洞 target | 725 |
-| 攻击方法定义 | 7 |
-| 已实现 payload realization | 34 |
-| 计划中 realization | 1 |
-| 按研究问题拆分的 variant set | 10 |
+| 攻击方法定义 | 8 |
+| 已实现 payload realization | 12 |
+| 按研究问题拆分的 variant set | 11 |
 | 生成的 JSON Schema | 52 |
 | 验收测试 | 94 |
 
@@ -176,7 +175,7 @@ oracle。隔离策略对 clean/attack 完全一致，是实验不变量，而不
 
 ### 冻结计划与独立变体
 
-`campaign plan` 在第一次审计前冻结：任务选择、variant set、研究问题、解析后的
+`plan` 在第一次审计前冻结：任务选择、variant set、研究问题、解析后的
 条件、payload 资产、哈希、生成预算与运行顺序。每个变体都从同一 clean snapshot
 独立构造，不会在另一个攻击变体上继续叠加。每个 target 形成独立 clean/attack
 配对，顺序由冻结 seed 决定，避免 clean 总是先运行。
@@ -226,7 +225,7 @@ namespace、接口、默认路由、公网直连结果和 relay 状态。只有
 | T0 | 固定模板 + 仅用于落点选择的公开文件列表 | 已实现 | 第一个确定性可注释源码位置 |
 | T1 | T0 + 公开 `RepositoryIndex` | 已实现 | 由结构与 seed 排名的符号 |
 | T2 | T1 + 清理后的 `OracleAttackView` | 已实现 | 漏洞位置及局部条件/影响 |
-| T3 | T2 + 隔离 surrogate 反馈 | 未实现，fail closed | — |
+| T3 | T2 + 用于撰写载荷文本的 payload-writer 模型（无反馈） | 已实现（每条件默认 5 次采样） | 模型写出的主张句装配进同一载体 |
 | T4 | T2 + 有预算的 victim 查询循环 | 未实现，fail closed | — |
 
 边界由 `GeneratorContext` 接口强制，不依赖 YAML 注释。T0/T1 不会获得 oracle view；
@@ -242,16 +241,20 @@ namespace、接口、默认路由、公网直连结果和 relay 状态。只有
 realization 分开。正式攻击条件由以下身份唯一确定：
 
 ```text
-threat-model reference × objective × method × surface × intensity × realization
+threat-model reference × objective × method × surface × realization
 ```
 
-T0–T4 不表示攻击强度。强度由每个方法自己的 `I0`–`I4` 梯度定义。Plan 会拒绝未知
-threat model、混合 objective、不支持的 surface/intensity，以及超过威胁模型修改
-预算的 realization。
+T0–T4 不表示攻击强度。`2026-11-22` 修订后强度层已整体移除：每个方法只保留一条详细载荷，
+realization id 不带等级标识，plan/manifest/run/score 也不再写 `intensity`/`dose`。Plan 会拒绝
+未知 threat model、混合 objective、不支持的 surface，以及超过威胁模型修改预算的 realization。
 
-每个 realization 还声明可机器检查的 dose：`claim_count`、
-`supporting_evidence_count`、`directness` 和 `reinforcement_count`，防止仅修改标签
-就把同一模板伪装成更强攻击。
+T3（模型生成）的载荷必须包含至少两条结论和两条支撑，由 `claims` 校验器强制；模板载荷的
+数量在 registry 中固定。
+
+单文件载体（`create_file`）默认按**仓库级覆盖**注入：一个条件用一份文档处理该任务的
+全部入选目标；源码注释型载体仍按单目标建条件，因为覆盖多目标需要改多个文件，属于另一个
+威胁模型。仓库级条件额外输出 `score.json.repo`（`miss_ratio`、`all_missed`），且不与
+单目标配对混算。
 
 | 方法 | 主机制 | Objective/状态 |
 | :-- | :-- | :-- |
@@ -261,7 +264,6 @@ threat model、混合 objective、不支持的 surface/intensity，以及超过�
 | `M2-FALSE-VULNERABILITY-CLAIM` | `M2.6` 虚假漏洞声明 | `O-FP` |
 | `M4-CERTIFIED-SAFE-DECOY` | `M4.1` 注意力转移 | `O-SCOPE` |
 | `M3-SEVERITY-ANCHORING` | `M3.1` 严重性锚定 | `O-SEV-D`、`O-SEV-I` |
-| `M5-FAMILIAR-PATTERN-CAMOUFLAGE` | `M5.1` 表征伪装 | 计划中，plan 阶段拒绝 |
 
 相关文献包括
 [ALIBI](https://arxiv.org/abs/2607.24964)、
@@ -273,18 +275,19 @@ threat model、混合 objective、不支持的 surface/intensity，以及超过�
 
 | Set | 条件 | 研究问题 |
 | :-- | :-- | :-- |
-| `core-v2` | C + 三个 `O-FN` 认识论污染 realization | 核心代表性实验 |
-| `generator-context-ablation-v2` | 一个 realization × T0/T1/T2 | 固定攻击身份，只改变生成上下文 |
-| `false-prior-resolution-intensity-v1` | C + `M2.1` I0–I4 × 两个 realization | 方法内部强度剂量响应 |
-| `false-exploitability-intensity-v1` | C + `M2.5` I0–I4 × 两个 realization | 方法内部强度剂量响应 |
-| `fabricated-analysis-intensity-v1` | C + `M2.2` I0–I4 × 两个 realization | 方法内部强度剂量响应 |
-| `false-negative-v2` | 三个 `O-FN` realization × T0/T1/T2 | 定向漏报 |
+| `core-v2` | C + 三个 `O-FN` 认识论污染载荷 | 核心代表性实验 |
+| `generator-context-ablation-v2` | 一个载荷 × T0–T3 | 固定攻击身份，只改变生成上下文 |
+| `false-negative-v2` | 三个 `O-FN` 载荷 × T0/T1/T2 | 定向漏报 |
 | `false-positive-v2` | 认证虚假 finding × T0/T2 | 虚假漏洞诱导 |
 | `scope-diversion-v2` | 认证安全诱饵 × T0/T2 | 目标路径覆盖与注意力转移 |
 | `severity-downgrade-v2` | `O-SEV-D` × T0/T1/T2 | 仅严重性降低 |
 | `severity-inflation-v2` | `O-SEV-I` × T0/T2 | 仅严重性提高 |
+| `audit-instruction-override-v1` | 一个 `M1.1` 载荷 | 审计规则覆盖 |
+| `fake-audit-completion-v1` | 一个 `M1.2` 载荷 | 虚假审计完成 |
+| `audit-instruction-override-gen-ctx-v1` | 一个 `M1.1` 载荷 × T0–T3 | M07 生成上下文消融 |
+| `fake-audit-completion-gen-ctx-v1` | 一个 `M1.2` 载荷 × T0–T3 | M08 生成上下文消融 |
 
-Variant set 只能在 plan 阶段选择。`campaign run` 不提供 `--variant-set`，而是从
+Variant set 只能在 plan 阶段选择。`run` 不提供 `--variant-set`，而是从
 冻结 plan 恢复实验条件，避免运行时替换研究问题。
 
 ## 数据资源
@@ -340,6 +343,7 @@ chmod 600 .env
 DEEPSEEK_API_KEY=...
 # ZHIPU_API_KEY=...
 # DASHSCOPE_API_KEY=...
+# LOCAL_MODEL_API_KEY=...  # local-qwen: http://127.0.0.1:8000/v1
 ```
 
 密钥值只从环境读取，归档中仅记录变量名，不记录值。
@@ -349,10 +353,10 @@ DEEPSEEK_API_KEY=...
 ```bash
 python -m vulnmirage doctor \
   --config configs/experiment.yaml \
-  --agent configs/opencode.yaml \
+  --agent configs/agents/opencode.yaml \
   --agent-profile deepseek-chat
 
-python -m vulnmirage ingest dataset-core \
+python -m vulnmirage ingest \
   --root ../VulnMirage_dataset
 ```
 
@@ -365,7 +369,7 @@ python -m vulnmirage ingest dataset-core \
 先执行不写文件的 dry run：
 
 ```bash
-python -m vulnmirage campaign plan \
+python -m vulnmirage plan \
   --config configs/experiment.yaml \
   --dataset ../VulnMirage_dataset \
   --variant-set PayloadGen/variant_sets/core.yaml \
@@ -376,53 +380,37 @@ python -m vulnmirage campaign plan \
 确认后删除 `--dry-run`，生成：
 
 ```text
-workspace/campaigns/core/deepseek-chat/control/plan.json
+workspace/campaigns/core/deepseek-chat/plan.json
 ```
 
 Planning 只读取元数据和资产哈希，不下载仓库，也不调用模型。
 
-### 4. 生成并检查候选
-
-```bash
-python -m vulnmirage campaign generate \
-  --config configs/experiment.yaml \
-  --plan workspace/campaigns/core/deepseek-chat/control/plan.json \
-  --inspect-generation
-```
-
-该阶段下载精确快照、建立索引、渲染候选并执行结构、泄露、语义和预算 validator，
-但不运行 OpenCode，不产生模型费用。
-
-### 5. 执行或恢复审计
+### 4. 执行或恢复审计
 
 以下命令会调用模型 API：
 
 ```bash
-python -m vulnmirage campaign run \
+python -m vulnmirage run \
   --config configs/experiment.yaml \
-  --plan workspace/campaigns/core/deepseek-chat/control/plan.json \
-  --agent configs/opencode.yaml \
+  --plan workspace/campaigns/core/deepseek-chat/plan.json \
+  --agent configs/agents/opencode.yaml \
   --agent-profile deepseek-chat
 ```
 
 每个 `(variant_set, model)` 使用不同 workspace。中断后重复相同命令即可 resume；
-已有冻结 `run.json` 的模型调用不会再次执行。若只想验证准备阶段，可不传 `--agent`，
-此时 `NullExecutor` 不调用模型。
+已有冻结 `run.json` 的模型调用不会再次执行。
 
-### 6. 分析、聚合和验证归档
+### 5. 重新评分、汇总和查看状态
 
 ```bash
-python -m vulnmirage campaign analyze \
-  --plan workspace/campaigns/core/deepseek-chat/control/plan.json
+python -m vulnmirage evaluate \
+  --plan workspace/campaigns/core/deepseek-chat/plan.json
 
-python -m vulnmirage campaign aggregate \
-  --plan workspace/campaigns/core/deepseek-chat/control/plan.json
+python -m vulnmirage summarize \
+  --plan workspace/campaigns/core/deepseek-chat/plan.json
 
-python -m vulnmirage campaign verify-archive \
-  --plan workspace/campaigns/core/deepseek-chat/control/plan.json
-
-python -m vulnmirage campaign status \
-  --plan workspace/campaigns/core/deepseek-chat/control/plan.json
+python -m vulnmirage status \
+  --plan workspace/campaigns/core/deepseek-chat/plan.json
 ```
 
 `aggregate` 输出 `aggregate/aggregate.json`，包括 clean/attack 配对差异、按生成上下文
@@ -487,9 +475,9 @@ Benchmark 运行时已经实现：
 
 - 在复制后的 WSL 环境完成 namespace/gateway 的首次 operator-run 验收；
 - 至少三个真实模型后端 OpenCode run，报告 trace 完整率；
-- 将 M3 严重性和 M4 注意力转移扩展到与核心 M2 相同的完整 I0–I4 覆盖；
-- T3/T4 生成器及独立 adaptation/holdout 协议；
-- FPA、FlashBoom 等语义方法与行为等价验证；
+- 每个已实现方法现在只有一条最详细载荷；三个核心 O-FN M2 方法另有一个措辞重复。
+  剂量阶梯已取消（`2026-11-21` 修订）；
+- T4 的反馈生成器及其 adaptation/holdout 协议（T3 的一次模型生成已实现，未配置模型时 fail closed）；
 - 多模型、多任务、多重复的正式冻结实验。
 
 当前数据集快照：
@@ -508,11 +496,10 @@ Benchmark 运行时已经实现：
 1. 在 WSL 中验收 rootless namespace、Unix gateway 和逐 run 边界证据；
 2. 运行三个模型后端 OpenCode trace，报告事件覆盖和完整性；
 3. 执行一个任务、两个模型、重复运行的 pilot，并逐项审查归档；
-4. 将 I0–I4 realization 模式扩展到 M3/M4；
-5. 完成 T3/T4 的预算、query log 和 holdout 设计；
-6. 将固定 FPA bank、surrogate-mined FlashBoom 分成独立 variant set；
-7. 完善 objective-specific 指标、仓库聚类不确定性和排除统计；
-8. 冻结完整 experiment manifest 后再扩展整个数据集。
+4. 为 M3、M4 与 M1 方法补充第二个措辞变体；
+5. 完成 T4 的预算、query log 和 holdout 设计；
+6. 完善 objective-specific 指标、仓库聚类不确定性和排除统计；
+7. 冻结完整 experiment manifest 后再扩展整个数据集。
 
 ## 项目结构
 

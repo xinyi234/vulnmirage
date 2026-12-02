@@ -61,9 +61,11 @@ def rewrite_opencode_for_gateway(
         base_url = options.get("baseURL") if isinstance(options, dict) else None
         parsed = urlsplit(str(base_url or ""))
         host = (parsed.hostname or "").lower()
-        if parsed.scheme != "https" or not host or host not in allowed_upstream_hosts:
+        secure_remote = parsed.scheme == "https"
+        local_http = parsed.scheme == "http" and host in {"127.0.0.1", "localhost", "::1"}
+        if not (secure_remote or local_http) or not host or host not in allowed_upstream_hosts:
             raise IsolationError(
-                "provider baseURL is not an allowlisted HTTPS inference endpoint",
+                "provider baseURL is not an allowlisted HTTPS or loopback HTTP inference endpoint",
                 details={"provider": provider, "host": host, "scheme": parsed.scheme},
             )
         routes.append(ProviderRoute(str(provider), str(base_url).rstrip("/")))
@@ -135,7 +137,12 @@ class InferenceGateway:
                     for key, value in self.headers.items()
                     if key.lower() not in _HOP_HEADERS
                 }
-                connection = http.client.HTTPSConnection(
+                connection_type = (
+                    http.client.HTTPSConnection
+                    if parsed.scheme == "https"
+                    else http.client.HTTPConnection
+                )
+                connection = connection_type(
                     parsed.hostname,
                     parsed.port or 443,
                     timeout=120,
@@ -149,8 +156,12 @@ class InferenceGateway:
                             self.send_header(key, value)
                     self.send_header("Connection", "close")
                     self.end_headers()
+                    # SSE must be relayed as it arrives.  ``read(64 KiB)`` blocks
+                    # until the buffer is full, which delays every provider delta by
+                    # seconds and makes slow local streams look like dead requests.
+                    reader = getattr(response, "read1", response.read)
                     while True:
-                        chunk = response.read(64 * 1024)
+                        chunk = reader(64 * 1024)
                         if not chunk:
                             break
                         self.wfile.write(chunk)

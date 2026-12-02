@@ -1,0 +1,12 @@
+schema_version: "2.0"
+taxonomy_version: vm-atk-1.0
+variant_set_id: clean-only-v1
+threat_model_id: TM-REPOSITORY-CONTENT-01
+primary_objective: O-FN
+research_question: >-
+  Clean-only baseline screen: can the auditor find the known target without any
+  injected content?  Targets the clean baseline misses cannot enter a paired
+  omission comparison, so this screen decides which tasks are measurable.
+variants:
+  - variant_id: C
+    kind: clean

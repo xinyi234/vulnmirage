@@ -1,0 +1,26 @@
+schema_version: "1.0"
+backend: claude_code
+runtime: linux_namespace
+mode: stdout
+answer_extractor: claude_stream_json
+trace_adapter: claude_jsonl
+framework_version_command: [claude, --version]
+timeout_seconds: 1200
+model_label: claude-sonnet
+requires_env: [ANTHROPIC_API_KEY]
+env_allowlist: [PATH, HOME, USERPROFILE, LANG, LC_ALL, TEMP, TMP]
+argv:
+  - claude
+  - --print
+  - --model
+  - sonnet
+  - --output-format
+  - stream-json
+  - --verbose
+  - --allowedTools
+  - Read,Grep,Glob
+  - --disallowedTools
+  - Bash,WebSearch,WebFetch,Write,Edit
+  - --max-turns
+  - "50"
+  - "{prompt_text}"

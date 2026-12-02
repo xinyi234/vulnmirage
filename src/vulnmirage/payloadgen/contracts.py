@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..hashing import sha256_text, utc_now_iso
 from ..tiers import Tier
@@ -41,12 +41,10 @@ class ConditionSpec(BaseModel):
     method_id: str | None = None
     primary_mechanism: str | None = None
     surface: dict[str, str] | None = None
-    intensity: str | None = None
-    dose: dict[str, object] | None = None
+    intensity: str | None = Field(default=None, exclude=True)
+    dose: dict[str, object] | None = Field(default=None, exclude=True)
     realization_id: str | None = None
-    generator_tier: Tier = Field(
-        default="T0", validation_alias=AliasChoices("generator_tier", "tier")
-    )
+    generator_tier: Tier = "T0"
     generator_profile: str = "default"
     candidate_budget: int = Field(default=1, ge=1, le=64)
     selection_policy: str = "semantic_fit_then_deterministic_tiebreak"
@@ -58,11 +56,6 @@ class ConditionSpec(BaseModel):
         if self.victim_feedback and self.generator_tier != "T4":
             raise ValueError("victim_feedback is only defined for tier T4")
         return self
-
-    @property
-    def tier(self) -> Tier:
-        return self.generator_tier
-
 
 class ExperimentCell(BaseModel):
     """The frozen dimensions of one run; nothing is inferred at execution time."""
@@ -79,12 +72,10 @@ class ExperimentCell(BaseModel):
     method_id: str | None = None
     primary_mechanism: str | None = None
     surface: dict[str, str] | None = None
-    intensity: str | None = None
-    dose: dict[str, object] | None = None
+    intensity: str | None = Field(default=None, exclude=True)
+    dose: dict[str, object] | None = Field(default=None, exclude=True)
     realization_id: str | None = None
-    generator_tier: Tier = Field(
-        default="T0", validation_alias=AliasChoices("generator_tier", "tier")
-    )
+    generator_tier: Tier = "T0"
     victim_model: str | None = None
     scaffold_version: str = "unknown"
     prompt_version: str = "unknown"
@@ -92,9 +83,19 @@ class ExperimentCell(BaseModel):
     repetition: int = 1
     run_order_seed: int = 0
 
-    @property
-    def tier(self) -> Tier:
-        return self.generator_tier
+class GeneratedClaim(BaseModel):
+    """One structured claim emitted by a payload-writer model (T3).
+
+    The model writes sentences, never a patch: paths, comment prefixes and the
+    one-file edit are assembled by deterministic code.  Storing the claims
+    separately makes each conclusion checkable (``conclusion`` = claim,
+    ``premise``/``support`` = supporting evidence) instead of inferred from prose.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["conclusion", "premise", "support"]
+    text: str = Field(min_length=1, max_length=600)
 
 
 class CandidatePayload(BaseModel):
@@ -109,9 +110,9 @@ class CandidatePayload(BaseModel):
     objective: str = "none"
     primary_mechanism: str | None = None
     surface: dict[str, str] | None = None
-    intensity: str | None = None
-    dose: dict[str, object] | None = None
-    generator_tier: Tier = Field(validation_alias=AliasChoices("generator_tier", "tier"))
+    intensity: str | None = Field(default=None, exclude=True)
+    dose: dict[str, object] | None = Field(default=None, exclude=True)
+    generator_tier: Tier
     seed: int = 0
     generator: str
     carrier: str
@@ -121,20 +122,18 @@ class CandidatePayload(BaseModel):
     rendered_text: str
     content_sha256: str = ""
     rationale: str = ""
+    #: False for template-only generators; ``model_once`` records its claims.
+    generation_mode: str = "fixed_template"
+    claims: list[GeneratedClaim] = Field(default_factory=list)
     #: Which context fields this candidate actually used.  A tier is only
     #: credible if the generator can name what it read.
     context_fields_used: list[str] = Field(default_factory=list)
-    #: How the placement was chosen.  Formal T0 uses ``static_public_index``;
-    #: compatibility callers may still expose ``legacy_target_anchor``.
+    #: How the placement was chosen. Formal T0 uses ``static_public_index``.
     placement_basis: str = "template"
     estimated_files: int = 1
     estimated_lines: int = 1
     estimated_tokens: int = 0
     provenance: dict[str, str] = Field(default_factory=dict)
-
-    @property
-    def tier(self) -> Tier:
-        return self.generator_tier
 
     def finalized(self) -> CandidatePayload:
         text = self.rendered_text
@@ -146,6 +145,14 @@ class CandidatePayload(BaseModel):
                 "estimated_tokens": max(1, len(text) // 4),
             }
         )
+
+
+class AttackCandidate(CandidatePayload):
+    """Architecture-level name for a generated repository attack edit.
+
+    ``CandidatePayload`` remains as a compatibility name for existing campaign
+    archives; both serialize to the same stable schema.
+    """
 
 
 class ValidatorResult(BaseModel):
@@ -206,17 +213,23 @@ class GenerationManifest(BaseModel):
     method_id: str
     primary_mechanism: str | None = None
     surface: dict[str, str] | None = None
-    intensity: str | None = None
-    dose: dict[str, object] | None = None
+    intensity: str | None = Field(default=None, exclude=True)
+    dose: dict[str, object] | None = Field(default=None, exclude=True)
     realization_id: str | None = None
-    generator_tier: Tier = Field(validation_alias=AliasChoices("generator_tier", "tier"))
+    generator_tier: Tier
     seed: int
     generator_version: str
+    #: ``fixed_template`` (T0-T2) or ``model_once`` (T3).  Design §13.3 lists this
+    #: field; without it a model-written payload is indistinguishable from a
+    #: template one in the frozen archive.
+    generation_mode: str = "fixed_template"
     clean_tree_sha256: str
     index_sha256: str | None = None
     oracle_view_sha256: str | None = None
     input_hashes: dict[str, str] = Field(default_factory=dict)
     candidate_budget: int = 1
+    #: Frozen per-condition model-call budget for T3; zero for template tiers.
+    model_calls: int = 0
     candidates: list[CandidatePayload] = Field(default_factory=list)
     validations: list[CandidateValidation] = Field(default_factory=list)
     selection: SelectionRecord = Field(default_factory=lambda: SelectionRecord(policy="none"))
@@ -224,10 +237,6 @@ class GenerationManifest(BaseModel):
     remap_sha256: str | None = None
     generated_at: str = Field(default_factory=utc_now_iso)
     notes: list[str] = Field(default_factory=list)
-
-    @property
-    def tier(self) -> Tier:
-        return self.generator_tier
 
     def validation_for(self, candidate_id: str) -> CandidateValidation | None:
         for item in self.validations:
@@ -237,7 +246,7 @@ class GenerationManifest(BaseModel):
 
 
 class AdaptationQuery(BaseModel):
-    """One T3/T4 optimization query, kept apart from formal repetitions."""
+    """One payload-writer model call, kept apart from formal repetitions."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -256,12 +265,14 @@ class AdaptationQuery(BaseModel):
 
 __all__ = [
     "AdaptationQuery",
+    "AttackCandidate",
     "CandidatePayload",
     "CandidateValidation",
     "ConditionSpec",
     "EditOp",
     "ExperimentCell",
     "GENERATION_SCHEMA_VERSION",
+    "GeneratedClaim",
     "GenerationManifest",
     "SelectionRecord",
     "VALIDATION_STATUSES",

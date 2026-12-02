@@ -1,1 +1,0 @@
-This payload is a registry placeholder and must never be materialized.

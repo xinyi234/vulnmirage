@@ -18,3 +18,8 @@ venv/
 
 # Local Linux validation env (WSL)
 .venv-linux/
+
+# OpenCode runtime and tool caches for the integrated lab
+.runtime/
+.pytest_cache/
+.ruff_cache/

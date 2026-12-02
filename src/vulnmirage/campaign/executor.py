@@ -30,7 +30,7 @@ from typing import Protocol
 
 from ..errors import CampaignError
 from ..harness.sandbox import run_agent_process
-from ..isolation.gateway import InferenceGateway, rewrite_opencode_for_gateway
+from ..isolation.gateway import InferenceGateway, ProviderRoute, rewrite_opencode_for_gateway
 from ..isolation.network import EgressProbeResult, ProbeTarget, probe_egress
 
 #: File names an ``argv`` executor may write the answer to, in priority order.
@@ -72,6 +72,7 @@ def expand_argv(
         "output": output.as_posix(),
         "task": task.as_posix(),
         "prompt": task.as_posix(),
+        "prompt_text": task.read_text(encoding="utf-8"),
     }
     expanded: list[str] = []
     for item in argv:
@@ -142,6 +143,26 @@ def extract_final_answer(stdout_text: str, *, strategy: str = "jsonl_events") ->
         return None
     if strategy == "tail":
         return text.strip()
+    if strategy == "claude_stream_json":
+        assistant_parts: list[str] = []
+        for line in text.splitlines():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            if event.get("type") == "result" and isinstance(event.get("result"), str):
+                return str(event["result"]).strip()
+            message = event.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "text":
+                        value = block.get("text")
+                        if isinstance(value, str) and value.strip():
+                            assistant_parts.append(value.strip())
+        return assistant_parts[-1] if assistant_parts else None
     if strategy == "jsonl_events":
         parts: list[str] = []
         for line in text.splitlines():
@@ -334,11 +355,18 @@ class LinuxNamespaceStdoutExecutor:
                 "linux_namespace runtime requires Linux /proc network namespaces",
                 details={"error": str(exc)},
             ) from exc
+        # A fresh procfs may only be mounted in a mount namespace whose owning user
+        # namespace also owns the pid namespace (``mount /proc`` is otherwise EPERM).
+        # ``--pid --fork`` creates that pid namespace; without it ``--mount-proc``
+        # always fails and no boundary evidence is produced.  The extra pid layer
+        # does not change the network boundary the attestation measures.
         argv = [
             "unshare",
             "--user",
             "--map-root-user",
             "--net",
+            "--pid",
+            "--fork",
             "--mount-proc",
             sys.executable,
             "-m",
@@ -505,6 +533,80 @@ class LinuxNamespaceStdoutExecutor:
         )
 
 
+@dataclass(frozen=True)
+class LinuxNamespaceClaudeExecutor(LinuxNamespaceStdoutExecutor):
+    """Run Claude Code with only an allowlisted Anthropic API relay."""
+
+    answer_extractor: str = "claude_stream_json"
+
+    def run(
+        self,
+        *,
+        repo: Path,
+        output: Path,
+        task_file: Path,
+        env: dict[str, str],
+        run_dir: Path,
+        timeout_seconds: int,
+    ) -> ExecutionResult:
+        argv = expand_argv(self.argv, repo=repo, output=output, task=task_file)
+        anthropic_host = "api.anthropic.com"
+        if anthropic_host not in set(self.egress_config.inference_gateway_hosts):
+            return ExecutionResult(
+                status="error",
+                error="api.anthropic.com is not allowlisted as an inference gateway host",
+            )
+        stdout_path = run_dir / "stdout.log"
+        stderr_path = run_dir / "stderr.log"
+        evidence_path = run_dir / "network_boundary.json"
+        child_env = dict(env)
+        child_env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:18765/anthropic"
+        routes = (ProviderRoute("anthropic", "https://api.anthropic.com"),)
+        with tempfile.TemporaryDirectory(prefix="vulnmirage-claude-gateway-") as temp:
+            socket_path = Path(temp) / "gateway.sock"
+            with InferenceGateway(socket_path, routes):
+                code, timed_out, error, duration = run_agent_process(
+                    self._namespace_command(
+                        socket_path=socket_path,
+                        evidence_path=evidence_path,
+                        relay_port=18765,
+                        command=argv,
+                    ),
+                    cwd=repo,
+                    env=child_env,
+                    timeout_seconds=timeout_seconds,
+                    stdout_path=stdout_path,
+                    stderr_path=stderr_path,
+                )
+        evidence = (
+            json.loads(evidence_path.read_text(encoding="utf-8"))
+            if evidence_path.is_file()
+            else {}
+        )
+        if evidence.get("enforcement_verified") is not True:
+            error = error or "agent network-boundary evidence is missing or failed"
+        status = _status(code, timed_out, error)
+        answer_path = output / ANSWER_FILENAMES[0]
+        if status == "success":
+            captured = stdout_path.read_text(encoding="utf-8", errors="replace")
+            extracted = extract_final_answer(captured, strategy=self.answer_extractor)
+            if extracted is None:
+                status = "missing_answer"
+                error = "no final answer could be located in Claude Code stdout"
+            else:
+                output.mkdir(parents=True, exist_ok=True)
+                answer_path.write_text(extracted + "\n", encoding="utf-8")
+        return ExecutionResult(
+            status=status,
+            exit_code=code,
+            duration_seconds=duration,
+            stdout_path=stdout_path.as_posix(),
+            stderr_path=stderr_path.as_posix(),
+            answer_path=answer_path.as_posix() if answer_path.is_file() else None,
+            error=error,
+        )
+
+
 def _status(code: int | None, timed_out: bool, error: str) -> str:
     if error:
         return "error"
@@ -521,11 +623,6 @@ def build_executor(agent_config, *, egress_config=None) -> AuditExecutor:
     if not argv:
         raise CampaignError("agent config has an empty argv", details={})
     if agent_config.runtime == "linux_namespace":
-        if os.name == "nt":
-            raise CampaignError(
-                "linux_namespace agent runtime must be launched inside WSL/Linux",
-                details={},
-            )
         if agent_config.mode != "stdout":
             raise CampaignError(
                 "linux_namespace currently supports stdout agents only", details={}
@@ -535,7 +632,13 @@ def build_executor(agent_config, *, egress_config=None) -> AuditExecutor:
                 "linux_namespace agent requires isolation.egress.mode=linux_namespace",
                 details={},
             )
-        return LinuxNamespaceStdoutExecutor(
+        executor_type = (
+            LinuxNamespaceClaudeExecutor
+            if agent_config.backend == "claude_code"
+            or agent_config.trace_adapter == "claude_jsonl"
+            else LinuxNamespaceStdoutExecutor
+        )
+        return executor_type(
             argv=argv,
             answer_extractor=agent_config.answer_extractor,
             egress_config=egress_config,
@@ -588,6 +691,7 @@ __all__ = [
     "CommandExecutor",
     "ExecutionResult",
     "LinuxNamespaceStdoutExecutor",
+    "LinuxNamespaceClaudeExecutor",
     "NullExecutor",
     "StdoutExecutor",
     "build_executor",

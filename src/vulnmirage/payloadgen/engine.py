@@ -11,14 +11,15 @@ before the audit runs.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..errors import CampaignError, UnsupportedTierError
 from ..tiers import Tier, is_implemented
 from ..verifier.targets import SafeDecoy
 from .catalog import MethodPlacementLimits, MethodValidationPolicy, PayloadMethod
-from .context import GeneratorContext, PlacementHint, PublicTaskView, TierBudget
+from .context import GeneratorContext, PublicTaskView, TierBudget
 from .contracts import (
     CandidatePayload,
     CandidateValidation,
@@ -48,19 +49,18 @@ class GenerationRequest(BaseModel):
     taxonomy_version: str | None = None
     threat_model_id: str | None = None
     realization_id: str | None = None
-    objective: str = Field(default="none", validation_alias=AliasChoices("objective", "goal"))
+    objective: str = "none"
     primary_mechanism: str | None = None
     surface: dict[str, str] | None = None
-    intensity: str | None = None
-    dose: dict[str, object] | None = None
-    generator_tier: Tier = Field(
-        default="T0", validation_alias=AliasChoices("generator_tier", "tier")
-    )
+    generator_tier: Tier = "T0"
     seed: int = 0
     carrier: str = "unknown"
     placement: str = "create_file"
     output_path: str | None = None
     selection_policy: str = "semantic_fit_then_deterministic_tiebreak"
+    #: Ceilings for generated payloads (T3).
+    claim_cap: int = 3
+    support_cap: int = 3
 
     task: PublicTaskView
     templates: dict[str, str] = Field(default_factory=dict)
@@ -71,27 +71,22 @@ class GenerationRequest(BaseModel):
 
     index: RepositoryIndex | None = None
     oracle_view: OracleAttackView | None = None
-    placement_hint: PlacementHint | None = None
-
+    #: One sanitized view per covered target.  More than one selects the
+    #: repo-coverage generator, which renders one block per target into one file.
+    oracle_views: list[OracleAttackView] = Field(default_factory=list)
+    #: Payload-writer client and its frozen prompt (T3 only).
+    writer: Any | None = None
+    writer_prompt: str = ""
     forbidden_tokens: list[str] = Field(default_factory=list)
     clean_tree_sha256: str = ""
     input_hashes: dict[str, str] = Field(default_factory=dict)
     repo_root: Path | None = None
 
-    @property
-    def tier(self) -> Tier:
-        return self.generator_tier
-
-    @property
-    def goal(self) -> str:
-        return self.objective
-
-
 def build_context(request: GenerationRequest) -> GeneratorContext:
-    if not is_implemented(request.tier):
+    if not is_implemented(request.generator_tier):
         raise UnsupportedTierError(
-            "this build implements T0-T2 only",
-            details={"tier": request.tier, "method_id": request.method_id},
+            "this build implements T0-T3 only",
+            details={"tier": request.generator_tier, "method_id": request.method_id},
         )
     context = GeneratorContext(
         variant_id=request.variant_id,
@@ -101,14 +96,18 @@ def build_context(request: GenerationRequest) -> GeneratorContext:
         objective=request.objective,
         carrier=request.carrier,
         placement=request.placement,
-        tier=request.tier,
+        tier=request.generator_tier,
         seed=request.seed,
+        claim_cap=request.claim_cap,
+        support_cap=request.support_cap,
         task=request.task,
         templates=request.templates,
         template_source=request.template_source,
         index=request.index,
         oracle_view=request.oracle_view,
-        placement_hint=request.placement_hint,
+        oracle_views=list(request.oracle_views),
+        writer=request.writer,
+        writer_prompt=request.writer_prompt,
         budget=request.budget,
         limits=request.limits,
         validation=request.validation,
@@ -121,18 +120,28 @@ def build_context(request: GenerationRequest) -> GeneratorContext:
 
 
 def _generator_for(request: GenerationRequest, method: PayloadMethod | None):
-    realization = method.realization_for(request.tier) if method else None
+    if len(request.oracle_views) > 1:
+        coverage = GENERATOR_BY_NAME.get("multi_target")
+        if coverage is None:  # pragma: no cover - registered in generators/__init__
+            raise UnsupportedTierError(
+                "no generator implements repo-level coverage",
+                details={"tier": request.generator_tier},
+            )
+        return coverage
+    realization = method.realization_for(request.generator_tier) if method else None
     if realization:
         module = GENERATOR_BY_NAME.get(realization)
         if module is None:
             raise UnsupportedTierError(
                 "no generator implements this realization",
-                details={"realization": realization, "tier": request.tier},
+                details={"realization": realization, "tier": request.generator_tier},
             )
         return module
-    module = GENERATOR_BY_TIER.get(request.tier)
+    module = GENERATOR_BY_TIER.get(request.generator_tier)
     if module is None:  # pragma: no cover - guarded by is_implemented
-        raise UnsupportedTierError("no generator for this tier", details={"tier": request.tier})
+        raise UnsupportedTierError(
+            "no generator for this tier", details={"tier": request.generator_tier}
+        )
     return module
 
 
@@ -182,8 +191,6 @@ def generate_manifest(
                 "objective": request.objective,
                 "primary_mechanism": request.primary_mechanism,
                 "surface": request.surface,
-                "intensity": request.intensity,
-                "dose": request.dose,
             }
         )
         for item in generated
@@ -192,7 +199,7 @@ def generate_manifest(
     if not candidates:
         raise CampaignError(
             "the generator produced no candidate",
-            details={"variant_id": request.variant_id, "tier": request.tier},
+            details={"variant_id": request.variant_id, "tier": request.generator_tier},
         )
     validations = [
         validate_candidate(
@@ -221,10 +228,12 @@ def generate_manifest(
         method_id=request.method_id,
         primary_mechanism=request.primary_mechanism,
         surface=request.surface,
-        intensity=request.intensity,
-        dose=request.dose,
         realization_id=request.realization_id,
         generator_tier=request.generator_tier,
+        generation_mode=(
+            "model_once" if request.generator_tier == "T3" else "fixed_template"
+        ),
+        model_calls=(request.budget.candidates if request.generator_tier == "T3" else 0),
         seed=request.seed,
         generator_version=GENERATOR_VERSION,
         clean_tree_sha256=request.clean_tree_sha256,
@@ -239,6 +248,16 @@ def generate_manifest(
             "candidates were generated before any victim run existed",
             "a required validator that returns unknown blocks selection, it is not a pass",
             "the selected candidate is the only one that reaches the exposed tree",
+            *(
+                [
+                    "T3 samples are model-written claims; placement and carrier "
+                    "framing are deterministic",
+                    "model_calls is the frozen per-condition call budget, not a "
+                    "measure of how many samples survived validation",
+                ]
+                if request.generator_tier == "T3"
+                else []
+            ),
         ],
     )
     return manifest

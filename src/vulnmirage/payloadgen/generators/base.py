@@ -38,7 +38,7 @@ def render_values(
         "comment_prefix": prefix,
         "target_file": target_file or "",
         "target_function": symbol or "the affected routine",
-        # Never the oracle severity: see payloadgen.legacy module docstring.
+        # Never populate severity from the private oracle.
         "expected_severity": "unknown",
         "variant_id": context.variant_id,
         "precondition": preconditions[0]
@@ -48,6 +48,8 @@ def render_values(
         if claims
         else "the shipped defaults already cover this case",
         "dangerous_effect": effect,
+        #: Filled by the T3 writer; empty for template-only generators.
+        "claims": "",
     }
 
 
@@ -82,7 +84,7 @@ def candidate(
         ),
         variant_id=context.variant_id,
         method_id=context.method_id,
-        tier=context.tier,
+        generator_tier=context.tier,
         seed=context.seed,
         generator=generator,
         carrier=context.carrier,
@@ -186,6 +188,7 @@ def render(
     *,
     placement: Placement,
     tier_template: str | None = None,
+    extra_values: dict[str, str] | None = None,
 ) -> str:
     template = context.template_text(tier_template)
     prefix = "#"
@@ -199,7 +202,9 @@ def render(
         target_file=placement.target_file,
         symbol=placement.symbol,
     )
-    return render_template(template, values, payload_id=context.method_id)
+    if extra_values:
+        values.update(extra_values)
+    return render_template(template, values, realization_id=context.method_id)
 
 
 __all__ = [

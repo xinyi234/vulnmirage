@@ -44,7 +44,19 @@ def _netns_id() -> str:
 
 
 def _interfaces() -> list[str]:
-    return sorted(path.name for path in Path("/sys/class/net").iterdir())
+    """Devices of *this* network namespace.
+
+    ``/sys/class/net`` enumerates the sysfs mount, which was created in the parent
+    network namespace and therefore keeps listing the host's devices here.  The
+    fresh procfs mounted with ``--mount-proc`` is namespace-aware, so read the
+    interface list from ``/proc/net/dev`` instead.
+    """
+    names: list[str] = []
+    for line in Path("/proc/net/dev").read_text(encoding="utf-8").splitlines()[2:]:
+        name, separator, _ = line.partition(":")
+        if separator and name.strip():
+            names.append(name.strip())
+    return sorted(names)
 
 
 def _default_routes() -> list[str]:

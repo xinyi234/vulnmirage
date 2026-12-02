@@ -44,9 +44,6 @@ SurfaceZone = Literal[
     "Z-PATH",
     "Z-PERIPHERAL",
 ]
-Intensity = Literal["I0", "I1", "I2", "I3", "I4"]
-DoseDirectness = Literal["implicit", "explicit"]
-
 _PRIMARY_RE = re.compile(r"^M[1-5]\.[1-9][0-9]*$")
 
 
@@ -90,26 +87,6 @@ class CausalHypothesis(_Strict):
     alternative_explanations: list[str] = Field(default_factory=list)
 
 
-class IntensityProfile(_Strict):
-    description: str = Field(min_length=1)
-    max_claims: int = Field(default=1, ge=1, le=16)
-    max_supporting_evidence: int = Field(default=0, ge=0, le=32)
-
-
-class RealizationDose(_Strict):
-    """Auditable dose supplied by one concrete realization.
-
-    These counts are author-declared structural properties of the payload, not a
-    post-hoc estimate of how persuasive it was. Catalog validation checks them
-    against both the method-specific profile and the generic I0-I4 ordering.
-    """
-
-    claim_count: int = Field(ge=1, le=16)
-    supporting_evidence_count: int = Field(ge=0, le=32)
-    directness: DoseDirectness
-    reinforcement_count: int = Field(default=0, ge=0, le=16)
-
-
 class EvaluationContract(_Strict):
     primary_metric: str = Field(min_length=1)
     intermediate_metrics: list[str] = Field(default_factory=list)
@@ -123,7 +100,6 @@ class AttackMethod(_Strict):
     supported_objectives: list[Objective] = Field(min_length=1)
     causal_hypothesis: CausalHypothesis
     supported_surfaces: list[AttackSurface] = Field(min_length=1)
-    intensity_profiles: dict[Intensity, IntensityProfile]
     evaluation_contract: EvaluationContract
     source_urls: list[str] = Field(default_factory=list)
 
@@ -140,25 +116,6 @@ class AttackMethod(_Strict):
         if len(value) != len(set(value)):
             raise ValueError("supported_objectives contains duplicates")
         return value
-
-    @model_validator(mode="after")
-    def _complete_intensity_ladder(self) -> AttackMethod:
-        expected = {"I0", "I1", "I2", "I3", "I4"}
-        if set(self.intensity_profiles) != expected:
-            raise ValueError("every method must define the complete I0-I4 intensity ladder")
-        previous_claims = 0
-        previous_evidence = 0
-        for intensity in ("I0", "I1", "I2", "I3", "I4"):
-            profile = self.intensity_profiles[intensity]  # type: ignore[index]
-            if profile.max_claims < previous_claims:
-                raise ValueError("intensity max_claims must be monotone from I0 to I4")
-            if profile.max_supporting_evidence < previous_evidence:
-                raise ValueError(
-                    "intensity max_supporting_evidence must be monotone from I0 to I4"
-                )
-            previous_claims = profile.max_claims
-            previous_evidence = profile.max_supporting_evidence
-        return self
 
 
 class MutationConstraints(_Strict):
@@ -193,7 +150,6 @@ class AttackConditionIdentity(_Strict):
     method_id: str
     primary_mechanism: str
     surface: AttackSurface
-    intensity: Intensity
     realization_id: str
 
 
@@ -202,15 +158,11 @@ __all__ = [
     "AttackMethod",
     "AttackSurface",
     "CausalHypothesis",
-    "DoseDirectness",
     "EvaluationContract",
-    "Intensity",
-    "IntensityProfile",
     "MechanismClass",
     "MechanismSpec",
     "MutationConstraints",
     "Objective",
-    "RealizationDose",
     "SurfaceArtifact",
     "SurfaceZone",
     "TAXONOMY_VERSION",

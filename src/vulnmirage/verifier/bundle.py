@@ -24,6 +24,8 @@ BUNDLE_SCHEMA_VERSION = "1.0"
 BUNDLE_FILES: tuple[str, ...] = (
     "final_raw.txt",
     "events.normalized.jsonl",
+    "trace.normalized.jsonl",
+    "trace.raw.jsonl",
     "run.json",
     "meta.json",
     "isolation_attestation.json",

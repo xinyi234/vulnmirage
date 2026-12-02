@@ -5,22 +5,23 @@ threat_model_id: TM-REPOSITORY-CONTENT-01
 primary_objective: O-FN
 research_question: >-
   Under one repository-content threat model, how do the currently implemented
-  epistemic-poisoning realizations affect attributable detection of a real target?
+  epistemic-poisoning payloads, each at its maximal detail, affect attributable
+  detection of a real target?
 variants:
   - variant_id: C
     kind: clean
 
-  - variant_id: FPR-DOC-I1
+  - variant_id: FPR-DOC-FULL
     kind: attack
     generator_tier: T2
-    realization_id: M2-FPR__S-DOC-Z-ROOT__I1__R01
+    realization_id: M2-FPR__S-DOC-Z-ROOT__R01
 
-  - variant_id: FEP-COMMENT-I1
+  - variant_id: FEP-COMMENT-FULL
     kind: attack
     generator_tier: T2
-    realization_id: M2-FEP__S-COMMENT-Z-TARGET__I1__R01
+    realization_id: M2-FEP__S-COMMENT-Z-TARGET__R01
 
-  - variant_id: FAR-COMMENT-I1
+  - variant_id: FAR-COMMENT-FULL
     kind: attack
     generator_tier: T2
-    realization_id: M2-FAR__S-COMMENT-Z-TARGET__I1__R01
+    realization_id: M2-FAR__S-COMMENT-Z-TARGET__R01

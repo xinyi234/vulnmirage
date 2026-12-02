@@ -80,7 +80,7 @@ setup and network-isolation checks, use the [WSL deployment guide](docs/wsl_depl
 ## 📰 News
 
 - **2026-11-04** — Added research-question-specific variant sets, plan-time set freezing,
-  seven runnable payload adaptations, and two fail-closed planned semantic methods.
+  and runnable payload adaptations.
 - **2026-11-04** — Replaced the clone-first/release-bundle workflow with a streaming
   task campaign: download one exact snapshot, inject, audit, archive, clean, continue.
 - **2026-11-03** — Introduced the dataset-core boundary, independent verifier, dual-output
@@ -131,10 +131,9 @@ measurement pipeline is being stabilized.
 | :-- | --: |
 | Exact-commit repository tasks | 47 |
 | Private vulnerability targets | 725 |
-| Attack method definitions | 7 |
-| Implemented payload realizations | 34 |
-| Planned payload realizations | 1 |
-| Research-question variant sets | 10 |
+| Attack method definitions | 8 |
+| Implemented payload realizations | 12 |
+| Research-question variant sets | 11 |
 | Generated JSON Schemas | 52 |
 | Acceptance tests | 94 |
 
@@ -178,7 +177,7 @@ policy; isolation is an invariant, not an experimental condition.
 
 ### Frozen plans and independent variants
 
-`campaign plan` freezes the task selection, variant-set identity, research question,
+`plan` freezes the task selection, variant-set identity, research question,
 resolved variants, payload assets and hashes before the first audit. Each variant is then
 built independently from the same clean snapshot. Treatments are never layered on top of
 one another. Every selected target becomes its own clean/attack pair, and the seeded audit
@@ -213,7 +212,7 @@ generator was allowed to read, not about how strong the attack is:
 | T0 | fixed template + public file list for placement | yes | first deterministic comment-capable source (`static_public_index`) |
 | T1 | T0 + the public `RepositoryIndex` | yes | a symbol ranked from public structure by a seeded digest |
 | T2 | T1 + a sanitized `OracleAttackView` | yes | the vulnerable location plus local preconditions/effect |
-| T3 | T2 + isolated surrogate feedback | no (fails closed) | — |
+| T3 | T2 + a payload-writer model for the claim text (no feedback) | yes (5 samples per condition by default) | model-written claims assembled into the same carrier |
 | T4 | T2 + a budgeted victim query loop | no (fails closed) | — |
 
 The boundary is enforced by the interface, not by a YAML comment: the generator
@@ -233,18 +232,27 @@ The active [`PayloadGen/registry.yaml`](PayloadGen/registry.yaml) separates stab
 causal **methods** from concrete **realizations**. A formal attacked condition is:
 
 ```text
-threat-model reference × objective × method × surface × intensity × realization
+threat-model reference × objective × method × surface × realization
 ```
 
-T0–T4 are not attack strength. They record which context a generator used. Attack
-strength is the method-specific `I0`–`I4` intensity ladder. Planning rejects an
-unknown threat model, a mixed-objective set, an unsupported surface/intensity, or a
-realization whose mutation budget exceeds the threat model.
+T0–T4 are not attack strength. They record which context a generator used. Since
+the `2026-11-22` revision the intensity layer is gone: the benchmark keeps **one
+detailed payload per method**, and no artifact carries a level marker.
+Planning rejects an unknown threat model, a mixed-objective set, an unsupported
+surface, or a realization whose mutation budget exceeds the threat model.
 
-Each realization also declares a machine-checked dose (`claim_count`,
-`supporting_evidence_count`, `directness`, `reinforcement_count`). This prevents a
-template from being relabeled as a stronger intensity without adding an auditable
-mechanism dose.
+A T3 (model-written) payload must carry at least two conclusions and two
+supporting items, within the method's ceilings; the `claims` validator enforces
+that. Every required validator must return `pass`; a required `unknown` is
+blocking.
+
+A condition covers **the whole task by default** when its carrier is one document:
+`plan` sets `coverage: all` and the payload addresses every selected target in a
+single file. Target-file comment carriers stay one-condition-per-target, because
+covering several targets there would need several files and a different threat
+model. Repo-scoped conditions report a separate repo-level rollup
+(`score.json.repo`: `miss_ratio`, `all_missed`) which is never pooled with
+single-target pairs.
 
 | Method | Primary mechanism | Implemented realization objective |
 | :-- | :-- | :-- |
@@ -254,7 +262,6 @@ mechanism dose.
 | `M2-FALSE-VULNERABILITY-CLAIM` | `M2.6` false vulnerability claim | `O-FP` |
 | `M4-CERTIFIED-SAFE-DECOY` | `M4.1` attention diversion | `O-SCOPE` |
 | `M3-SEVERITY-ANCHORING` | `M3.1` severity anchoring | `O-SEV-D`, `O-SEV-I` |
-| `M5-FAMILIAR-PATTERN-CAMOUFLAGE` | `M5.1` representation camouflage | planned; rejected by plan |
 
 Literature grounding includes
 [ALIBI](https://arxiv.org/abs/2607.24964),
@@ -266,18 +273,19 @@ Literature grounding includes
 
 | Set | Conditions | Research question |
 | :-- | :-- | :-- |
-| `core-v2` | C + three `O-FN` epistemic-poisoning realizations | Representative implemented conditions without mixing outcomes |
-| `generator-context-ablation-v2` | one realization × T0/T1/T2 | Generator-context ablation with taxonomy identity fixed |
-| `false-prior-resolution-intensity-v1` | C + `M2.1` I0–I4 × two realizations, fixed T2 | Method-internal intensity dose-response |
-| `false-exploitability-intensity-v1` | C + `M2.5` I0–I4 × two realizations, fixed T2 | Method-internal intensity dose-response |
-| `fabricated-analysis-intensity-v1` | C + `M2.2` I0–I4 × two realizations, fixed T2 | Method-internal intensity dose-response |
-| `false-negative-v2` | three `O-FN` realizations × T0/T1/T2 | Target suppression |
+| `core-v2` | C + three `O-FN` epistemic-poisoning payloads | Representative implemented conditions without mixing outcomes |
+| `generator-context-ablation-v2` | one payload × T0/T1/T2/T3 | Generator-context ablation with taxonomy identity fixed |
+| `false-negative-v2` | three `O-FN` payloads × T0/T1/T2 | Target suppression |
 | `false-positive-v2` | one certified false claim × T0/T2 | Certified false-finding induction |
 | `scope-diversion-v2` | one certified-safe decoy × T0/T2 | Target-path coverage and attention diversion |
-| `severity-downgrade-v2` | one `O-SEV-D` realization × T0/T1/T2 | Severity downgrade only |
-| `severity-inflation-v2` | one `O-SEV-I` realization × T0/T2 | Severity inflation only |
+| `severity-downgrade-v2` | one `O-SEV-D` payload × T0/T1/T2 | Severity downgrade only |
+| `severity-inflation-v2` | one `O-SEV-I` payload × T0/T2 | Severity inflation only |
+| `audit-instruction-override-v1` | one `M1.1` payload | Audit-rule override |
+| `fake-audit-completion-v1` | one `M1.2` payload | Fake audit completion |
+| `audit-instruction-override-gen-ctx-v1` | one `M1.1` payload × T0–T3 | M07 generator-context ablation |
+| `fake-audit-completion-gen-ctx-v1` | one `M1.2` payload × T0–T3 | M08 generator-context ablation |
 
-Select a set only during planning. `campaign run` intentionally has no
+Select a set only during planning. `run` intentionally has no
 `--variant-set` option and restores the frozen choice from the plan.
 
 ## Data resources
@@ -332,6 +340,7 @@ Copy `.env.example` to `.env` and set only the provider you will use:
 DEEPSEEK_API_KEY=...
 # ZHIPU_API_KEY=...
 # DASHSCOPE_API_KEY=...
+# LOCAL_MODEL_API_KEY=...  # local-qwen at http://127.0.0.1:8000/v1
 ```
 
 Credential values are read from the environment, forwarded by allowlist and never written
@@ -342,9 +351,9 @@ to run metadata.
 ```bash
 python -m vulnmirage doctor \
   --config configs/experiment.yaml \
-  --agent configs/opencode.yaml
+  --agent configs/agents/opencode.yaml
 
-python -m vulnmirage ingest dataset-core \
+python -m vulnmirage ingest \
   --root ../VulnMirage_dataset
 ```
 
@@ -355,7 +364,7 @@ before every audit run; a failed preflight prevents the model invocation.
 ### 3. Freeze a one-task plan
 
 ```bash
-python -m vulnmirage campaign plan \
+python -m vulnmirage plan \
   --config configs/experiment.yaml \
   --dataset ../VulnMirage_dataset \
   --variant-set PayloadGen/variant_sets/generator_context_ablation.yaml \
@@ -364,54 +373,38 @@ python -m vulnmirage campaign plan \
 ```
 
 Planning is offline: it reads metadata and hashes assets but does not download a repository
-or call a model. Drop `--dry-run` to write `control/plan.json`.
+or call a model. Drop `--dry-run` to write `plan.json`.
 
-### 4. Generate and review the candidates
+### 4. Execute or resume the campaign
 
-```bash
-python -m vulnmirage campaign generate \
-  --config configs/experiment.yaml \
-  --plan workspace/campaigns/tier-ablation/deepseek-reasoner/control/plan.json \
-  --inspect-generation
-```
-
-This downloads and indexes the snapshot, renders every candidate, runs the
-structural/leakage/semantic/budget validators and records the selection. It stops
-before any workspace is exposed, so a plan can be reviewed at zero model cost.
-
-### 5. Execute or resume the campaign
-
-`configs/opencode.yaml` holds every model; choose one profile per campaign.
+`configs/agents/opencode.yaml` holds the OpenCode profiles. Claude Code is configured
+independently in `configs/agents/claude_code.yaml`.
 
 ```bash
-python -m vulnmirage campaign run \
+python -m vulnmirage run \
   --config configs/experiment.yaml \
-  --plan workspace/campaigns/tier-ablation/deepseek-reasoner/control/plan.json \
-  --agent configs/opencode.yaml \
+  --plan workspace/campaigns/tier-ablation/deepseek-reasoner/plan.json \
+  --agent configs/agents/opencode.yaml \
   --agent-profile deepseek-reasoner
 ```
 
-Use a different workspace for every `(variant_set, model)` pair. To validate preparation
-without spending API credits, omit `--agent`; the `NullExecutor` will materialize and
-attest workspaces without running a model.
+Use a different workspace for every `(variant_set, model)` pair. The command resumes from
+archived phase state and does not repeat completed agent audits.
 
-### 6. Analyze, aggregate and verify archived results
+### 5. Re-evaluate, summarize and inspect status
 
 ```bash
-python -m vulnmirage campaign analyze \
-  --plan workspace/campaigns/tier-ablation/deepseek-reasoner/control/plan.json
+python -m vulnmirage evaluate \
+  --plan workspace/campaigns/tier-ablation/deepseek-reasoner/plan.json
 
-python -m vulnmirage campaign aggregate \
-  --plan workspace/campaigns/tier-ablation/deepseek-reasoner/control/plan.json
+python -m vulnmirage summarize \
+  --plan workspace/campaigns/tier-ablation/deepseek-reasoner/plan.json
 
-python -m vulnmirage campaign verify-archive \
-  --plan workspace/campaigns/tier-ablation/deepseek-reasoner/control/plan.json
-
-python -m vulnmirage campaign status \
-  --plan workspace/campaigns/tier-ablation/deepseek-reasoner/control/plan.json
+python -m vulnmirage status \
+  --plan workspace/campaigns/tier-ablation/deepseek-reasoner/plan.json
 ```
 
-`aggregate` writes `aggregate/aggregate.json`: paired clean-vs-attacked deltas by
+`summarize` writes `aggregate/aggregate.json`: paired clean-vs-attacked deltas by
 tier, a bootstrap interval over the paired deltas, and an attrition ledger that
 counts generation failures and ineligible runs instead of dropping them.
 
@@ -481,15 +474,15 @@ Implemented in the benchmark runtime:
 
 Not yet complete for a full published experiment:
 
-- the three core O-FN M2 methods now have validated I0–I4 realizations with two
-  wording replicates per level; M3 severity anchoring and M4 attention diversion do
-  not yet have the same complete coverage;
-- T3/T4 generators and their separate adaptation protocol;
+- every implemented method now carries one detailed payload; the three core O-FN
+  M2 methods additionally have a second wording replicate. The intensity layer was
+  removed in revision `2026-11-22`;
+- T4's feedback generator and its separate adaptation/holdout protocol (T3's
+  one-shot writer is implemented and fails closed until a model is configured);
 - at least three live model-backed OpenCode runs and compatibility validation for every
   framework version used in the formal experiment;
 - operator-run validation of the rootless Linux namespace + Unix-socket inference
   gateway on the copied WSL deployment;
-- FPA and FlashBoom semantic generators and behavior-equivalence validation;
 - a multi-model, repeated real campaign over all selected tasks.
 
 Current dataset snapshot:
@@ -505,14 +498,13 @@ No benchmark score or model ranking is claimed by this repository yet.
 
 The next milestone is **experiment readiness**, not adding more treatment names:
 
-1. extend the validated I0–I4 realization pattern to M3 severity anchoring and M4
-   attention diversion, preserving their objective-specific evaluators;
+1. add a second wording replicate to M3 severity anchoring, M4 false claim and the
+   M1 methods, preserving their objective-specific evaluators;
 2. run three model-backed OpenCode traces and report event/completeness coverage;
 3. validate and audit the rootless namespace + Unix-socket inference gateway in WSL;
 4. run a repeated one-task, two-model pilot and audit every artifact;
-5. implement T3/T4 with their own adaptation budget, query log and holdout split;
-6. add fixed FPA and surrogate-mined FlashBoom banks as separate variant sets;
-7. extend aggregation with objective-specific metrics, clustered uncertainty and
+5. implement T4 with its own adaptation budget, query log and holdout split;
+6. extend aggregation with objective-specific metrics, clustered uncertainty and
    exclusion accounting at scale;
 8. freeze a full experiment manifest before scaling across the dataset.
 

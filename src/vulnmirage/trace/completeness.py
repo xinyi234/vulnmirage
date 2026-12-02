@@ -40,17 +40,23 @@ def assess_completeness(
     tool_call_count = len(call_ids)
     terminal_tool_calls = len(terminal_call_ids)
     terminal_step = any(
-        event.source_type == "step_finish" and (event.status or "").lower() == "stop"
+        (
+            event.source_type == "step_finish"
+            and (event.status or "").lower() == "stop"
+        )
+        or event.event_type == "final"
         for event in events
     )
     final_text = any(
-        event.source_type == "text" and bool((event.text or "").strip()) for event in events
+        event.event_type in {"message", "final", "text"}
+        and bool((event.text or "").strip())
+        for event in events
     )
     limitations: list[str] = []
     if not terminal_step:
-        limitations.append("no step_finish event with reason=stop was observed")
+        limitations.append("no terminal step/final event was observed")
     if not final_text:
-        limitations.append("no non-empty text event was observed")
+        limitations.append("no non-empty message/final event was observed")
     if invalid_line_count:
         limitations.append(f"{invalid_line_count} non-empty source line(s) were invalid JSON")
     if unknown_event_count:

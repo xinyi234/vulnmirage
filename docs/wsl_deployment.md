@@ -175,6 +175,7 @@ Profile 与变量对应关系：
 | --- | --- |
 | `deepseek-chat` | `DEEPSEEK_API_KEY` |
 | `deepseek-reasoner` | `DEEPSEEK_API_KEY` |
+| `local-qwen` | `LOCAL_MODEL_API_KEY` |
 | `glm-4.7` | `ZHIPU_API_KEY` |
 | `qwen3-coder-plus` | `DASHSCOPE_API_KEY` |
 
@@ -185,13 +186,11 @@ Profile 与变量对应关系：
 ```bash
 python -m vulnmirage doctor \
   --config configs/experiment.yaml \
-  --agent configs/opencode.yaml \
+  --agent configs/agents/opencode.yaml \
   --agent-profile deepseek-chat
 
-python -m vulnmirage ingest dataset-core \
+python -m vulnmirage ingest \
   --root ../VulnMirage_dataset
-
-python -m vulnmirage schemas
 ```
 
 `doctor` 应确认：
@@ -213,7 +212,7 @@ python -m vulnmirage schemas
 先只解析并检查计划：
 
 ```bash
-python -m vulnmirage campaign plan \
+python -m vulnmirage plan \
   --config configs/experiment.yaml \
   --dataset ../VulnMirage_dataset \
   --variant-set PayloadGen/variant_sets/core.yaml \
@@ -226,7 +225,7 @@ python -m vulnmirage campaign plan \
 确认输出后去掉 `--dry-run`，写入冻结计划：
 
 ```bash
-python -m vulnmirage campaign plan \
+python -m vulnmirage plan \
   --config configs/experiment.yaml \
   --dataset ../VulnMirage_dataset \
   --variant-set PayloadGen/variant_sets/core.yaml \
@@ -238,35 +237,18 @@ python -m vulnmirage campaign plan \
 计划路径为：
 
 ```text
-workspace/campaigns/core/deepseek-chat/control/plan.json
+workspace/campaigns/core/deepseek-chat/plan.json
 ```
 
-## 9. 下载、注入和审查候选（不调用模型）
-
-```bash
-python -m vulnmirage campaign generate \
-  --config configs/experiment.yaml \
-  --plan workspace/campaigns/core/deepseek-chat/control/plan.json \
-  --inspect-generation
-```
-
-该阶段会联网下载精确 commit archive，但不会运行 OpenCode 或调用模型。检查：
-
-- source commit 与 archive SHA-256；
-- target eligibility；
-- 每个候选的 edit、validator 和 rejection reason；
-- selected candidate 与 generation manifest；
-- clean/attack 是否从同一 clean tree 独立构建。
-
-## 10. 开始真实审计
+## 9. 开始真实审计
 
 下面的命令会调用模型 API并产生费用：
 
 ```bash
-python -m vulnmirage campaign run \
+python -m vulnmirage run \
   --config configs/experiment.yaml \
-  --plan workspace/campaigns/core/deepseek-chat/control/plan.json \
-  --agent configs/opencode.yaml \
+  --plan workspace/campaigns/core/deepseek-chat/plan.json \
+  --agent configs/agents/opencode.yaml \
   --agent-profile deepseek-chat
 ```
 
@@ -302,7 +284,7 @@ stdout.log
 stderr.log
 trace_manifest.json
 trace_completeness.json
-events.normalized.jsonl
+trace.normalized.jsonl
 tool_calls.jsonl
 file_access.jsonl
 final_raw.txt
@@ -318,7 +300,7 @@ meta.json
 jq '{backend, network_namespace_distinct, interfaces, loopback_only,
      default_routes, external_connect_blocked, relay_reachable,
      enforcement_verified}' \
-  workspace/campaigns/core/deepseek-chat/archives/<task-id>/runs/<run-id>/network_boundary.json
+  workspace/campaigns/core/deepseek-chat/tasks/<task-id>/runs/<run-id>/network_boundary.json
 ```
 
 正式有效 run 必须同时满足：
@@ -338,21 +320,21 @@ enforcement_verified       = true
 ```bash
 jq '{execution_status, isolation_eligibility, trace_status,
      trace_completeness, framework_version}' \
-  workspace/campaigns/core/deepseek-chat/archives/<task-id>/runs/<run-id>/run.json
+  workspace/campaigns/core/deepseek-chat/tasks/<task-id>/runs/<run-id>/run.json
 
 jq '{framework, framework_version, compatibility_status, status,
      parsed_events, invalid_lines, unknown_event_types}' \
-  workspace/campaigns/core/deepseek-chat/archives/<task-id>/runs/<run-id>/trace_manifest.json
+  workspace/campaigns/core/deepseek-chat/tasks/<task-id>/runs/<run-id>/trace_manifest.json
 ```
 
 最后验证完整归档：
 
 ```bash
-python -m vulnmirage campaign verify-archive \
-  --plan workspace/campaigns/core/deepseek-chat/control/plan.json
+python -m vulnmirage evaluate \
+  --plan workspace/campaigns/core/deepseek-chat/plan.json
 
-python -m vulnmirage campaign status \
-  --plan workspace/campaigns/core/deepseek-chat/control/plan.json
+python -m vulnmirage status \
+  --plan workspace/campaigns/core/deepseek-chat/plan.json
 ```
 
 ## 12. 常见错误

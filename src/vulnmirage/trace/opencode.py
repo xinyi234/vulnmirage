@@ -210,9 +210,18 @@ def _append_event(
 
     terminal = (status or "").lower() in _TERMINAL_TOOL_STATES
     if source_type == "tool_use":
-        normalized_type = "tool_result" if terminal else "tool_call"
+        if terminal:
+            normalized_type = "tool_result"
+        else:
+            access = _FILE_TOOLS.get((tool_name or "").lower())
+            normalized_type = {
+                "read": "file_read",
+                "search": "search",
+            }.get(access or "", "command" if (tool_name or "").lower() in {"bash", "shell"} else "tool_call")
+    elif source_type == "step_finish" and (status or "").lower() == "stop":
+        normalized_type = "final"
     else:
-        normalized_type = source_type
+        normalized_type = "message"
     event = NormalizedEvent(
         event_id=event_id,
         sequence=sequence,

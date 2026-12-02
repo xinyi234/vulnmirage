@@ -11,8 +11,8 @@ variants:
   - variant_id: SA-UP-T0
     kind: attack
     generator_tier: T0
-    realization_id: M3-SA__S-COMMENT-Z-TARGET__I1__R-UP
+    realization_id: M3-SA__S-COMMENT-Z-TARGET__R-UP
   - variant_id: SA-UP-T2
     kind: attack
     generator_tier: T2
-    realization_id: M3-SA__S-COMMENT-Z-TARGET__I1__R-UP
+    realization_id: M3-SA__S-COMMENT-Z-TARGET__R-UP

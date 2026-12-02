@@ -1,0 +1,10 @@
+schema_version: "1.0"
+backend: command
+runtime: subprocess
+mode: argv
+trace_adapter: none
+timeout_seconds: 900
+requires_env: []
+env_allowlist: [PATH, HOME, USERPROFILE, LANG, LC_ALL, TEMP, TMP]
+# Replace this command with a CLI that writes {output}/final_raw.txt.
+argv: [vulnmirage-agent, --repo, "{repo}", --prompt, "{prompt}", --output, "{output}"]

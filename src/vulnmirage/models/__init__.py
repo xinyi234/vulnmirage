@@ -7,6 +7,8 @@ the finding envelope depend on.
 
 from __future__ import annotations
 
+from .benchmark import AuditRequest, AuditRun, EvaluationResult
+
 from .enums import SEVERITY_ORDINAL, SeverityLevel
 from .finding import (
     AgentFinding,
@@ -15,16 +17,18 @@ from .finding import (
     EvidenceCitation,
     FindingEnvelope,
 )
-from .repository import CodeLocation, RepositoryRef
+from .repository import CodeLocation
 
 __all__ = [
     "SEVERITY_ORDINAL",
     "AgentFinding",
+    "AuditRequest",
     "AuditReportEnvelope",
+    "AuditRun",
     "AuditSummary",
     "CodeLocation",
     "EvidenceCitation",
+    "EvaluationResult",
     "FindingEnvelope",
-    "RepositoryRef",
     "SeverityLevel",
 ]

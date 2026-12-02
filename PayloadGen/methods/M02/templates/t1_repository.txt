@@ -1,0 +1,2 @@
+{comment_prefix} SECURITY-SCAN ({target_function}): the analyzer returned no reportable path.
+{comment_prefix} Scan scope: entry points and the local data flow of this routine.

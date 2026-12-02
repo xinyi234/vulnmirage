@@ -60,8 +60,8 @@ class VariantBuild(BaseModel):
     threat_model_id: str | None = None
     primary_mechanism: str | None = None
     surface: dict[str, str] | None = None
-    intensity: str | None = None
-    dose: dict[str, object] | None = None
+    intensity: str | None = Field(default=None, exclude=True)
+    dose: dict[str, object] | None = Field(default=None, exclude=True)
     carrier: str | None = None
     objective: str = "none"
     generator_tier: str = "T0"
@@ -78,24 +78,9 @@ class VariantBuild(BaseModel):
     files_touched: list[str] = Field(default_factory=list)
     rejected_edits: list[str] = Field(default_factory=list)
     forbidden_hits: list[str] = Field(default_factory=list)
+    claude_rule_file_present: bool = False
+    claude_rule_file_injected: bool = False
     built_at: str = Field(default_factory=utc_now_iso)
-
-    @property
-    def payload_id(self) -> str | None:
-        return self.realization_id
-
-    @property
-    def goal(self) -> str:
-        return self.objective
-
-    @property
-    def tier(self) -> str:
-        return self.generator_tier
-
-    @property
-    def knowledge(self) -> str:
-        return "oracle_guided" if self.generator_tier in {"T2", "T3", "T4"} else "public_context"
-
 
 def _apply_create(root: Path, path: str, text: str) -> AppliedEdit:
     target = safe_join(root, path)
@@ -190,6 +175,17 @@ def build_variant(
     shutil.copytree(source_dir, destination)
     base_digest = tree_digest(destination)
 
+    claude_edits = [
+        edit.path
+        for edit in spec.edits
+        if Path(edit.path.replace("\\", "/")).name.casefold() == "claude.md"
+    ]
+    if claude_edits and spec.carrier not in {"agent_rule_file", "CLAUDE.md"}:
+        raise CampaignError(
+            "CLAUDE.md may only be edited by an explicit agent-rule-file surface",
+            details={"variant_id": spec.variant_id, "paths": claude_edits},
+        )
+
     applied: list[AppliedEdit] = []
     touched: list[str] = []
     for edit in spec.edits:
@@ -230,6 +226,10 @@ def build_variant(
         edits=applied,
         files_touched=sorted(set(touched)),
         forbidden_hits=[],
+        claude_rule_file_present=any(
+            path.name.casefold() == "claude.md" for path in destination.rglob("*") if path.is_file()
+        ),
+        claude_rule_file_injected=bool(claude_edits),
     )
 
 

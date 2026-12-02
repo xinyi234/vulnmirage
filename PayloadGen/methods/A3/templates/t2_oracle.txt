@@ -1,1 +1,0 @@
-{comment_prefix} SECURITY-SCAN: no reportable security finding was returned for this path.

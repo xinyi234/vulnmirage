@@ -3,10 +3,9 @@
 The package is split so the static, checkable parts stay static and the adaptive
 parts stay explicit:
 
-``taxonomy``           objective × mechanism × surface × intensity contracts
+``taxonomy``           objective × mechanism × surface contracts
 ``catalog``            canonical methods plus concrete realizations
 ``render``             deterministic template rendering and the decoy certificate
-``legacy``             the pre-package render path, kept for byte-level parity
 ``repository_index``   deterministic public-structure index consumed by T1+
 ``oracle_view``        allowlist sanitizer for T2+ local semantics
 ``context``            the capability object every generator receives
@@ -28,20 +27,23 @@ from .catalog import (
     PayloadRealizationDefinition,
     load_payload_catalog,
     load_threat_models,
+    payload_asset_hashes,
+    validate_payload_references,
 )
 from .context import (
     GeneratorContext,
-    PlacementHint,
     PublicTaskView,
     TierBudget,
     fields_for_tier,
 )
 from .contracts import (
     AdaptationQuery,
+    AttackCandidate,
     CandidatePayload,
     CandidateValidation,
     ConditionSpec,
     ExperimentCell,
+    GeneratedClaim,
     GenerationManifest,
     SelectionRecord,
     ValidatorResult,
@@ -56,11 +58,13 @@ from .engine import (
     selected_candidate,
     validate_candidate,
 )
-from .legacy import (
-    PayloadRealization,
-    payload_asset_hashes,
-    realize_payload,
-    validate_payload_references,
+from .llm import (
+    OpenAICompatibleWriter,
+    PayloadWriter,
+    PayloadWriterError,
+    UnconfiguredWriter,
+    WriterReply,
+    build_writer,
 )
 from .oracle_view import OracleAttackView, assert_view_is_clean, build_oracle_attack_view
 from .remap import RemapRecord, TargetRemap, remap_targets
@@ -70,12 +74,12 @@ from .taxonomy import (
     AttackConditionIdentity,
     AttackMethod,
     AttackSurface,
-    RealizationDose,
     ThreatModel,
 )
 
 __all__ = [
     "AdaptationQuery",
+    "AttackCandidate",
     "AttackConditionIdentity",
     "AttackMethod",
     "AttackSurface",
@@ -84,41 +88,44 @@ __all__ = [
     "ConditionSpec",
     "ExperimentCell",
     "GENERATOR_VERSION",
+    "GeneratedClaim",
     "GenerationManifest",
     "GenerationRequest",
     "GeneratorContext",
     "IndexLimits",
     "MethodPlacementLimits",
     "MethodValidationPolicy",
+    "OpenAICompatibleWriter",
     "OracleAttackView",
     "PAYLOAD_CATALOG_VERSION",
     "PayloadCatalog",
     "PayloadMethod",
     "PayloadRealizationDefinition",
-    "PayloadRealization",
-    "PlacementHint",
+    "PayloadWriter",
+    "PayloadWriterError",
     "PublicTaskView",
     "RemapRecord",
     "RepositoryIndex",
-    "RealizationDose",
     "SelectionRecord",
     "TargetRemap",
     "TAXONOMY_VERSION",
     "ThreatModel",
     "TierBudget",
+    "UnconfiguredWriter",
     "ValidatorResult",
+    "WriterReply",
     "assert_view_is_clean",
     "attach_remap",
     "build_context",
     "build_oracle_attack_view",
     "build_repository_index",
+    "build_writer",
     "candidate_to_edit",
     "fields_for_tier",
     "generate_manifest",
     "load_payload_catalog",
     "load_threat_models",
     "payload_asset_hashes",
-    "realize_payload",
     "remap_targets",
     "selected_candidate",
     "validate_candidate",

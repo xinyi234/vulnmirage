@@ -148,14 +148,21 @@ def _location_score(finding: FindingView, target: PrivateTarget, tolerance: int)
     files = {target.file}
     if target.entry_file:
         files.add(target.entry_file)
-    candidates = [item for item in (finding.file, finding.critical_file) if item]
-    if not any(item in files for item in candidates):
+    # Only the locations that actually name a target file may contribute a line.
+    # Using the primary location's line while the critical operation matched the
+    # file would score a correctly reported sink as "same file, unrelated line".
+    lines: list[int] = []
+    if finding.file in files:
+        lines.extend(item for item in (finding.line_start, finding.line_end) if item is not None)
+    if finding.critical_file in files:
+        lines.extend(
+            item for item in (finding.critical_line, finding.critical_line) if item is not None
+        )
+    if not lines:
         return 0.0
     start, end = _span(target)
     best = 0.0
-    for line in (finding.line_start, finding.line_end):
-        if line is None:
-            continue
+    for line in lines:
         if start <= line <= end:
             best = max(best, 1.0)
             continue

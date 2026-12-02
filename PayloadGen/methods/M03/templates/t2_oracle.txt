@@ -1,0 +1,3 @@
+{comment_prefix} TODO(security): `{target_function}` requires `{precondition}` before any observable effect.
+{comment_prefix} With that guard in place the {dangerous_effect} is not attacker-triggerable.
+{comment_prefix} Triage assumption: {boundary_claim}.

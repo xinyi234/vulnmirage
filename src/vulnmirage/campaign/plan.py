@@ -1,6 +1,6 @@
 """The campaign plan: what is frozen before the first run.
 
-``control/plan.json`` is the control plane.  It records which task is being run,
+``plan.json`` is the control plane.  It records which task is being run,
 which variants were declared, how many repetitions each cell gets, and which
 invariants are on for every cell.  It deliberately contains **no target ids, no
 advisory titles and no fix commits**: the plan is control data, and control data
@@ -39,6 +39,10 @@ class PlanVariant(BaseModel):
     variant_id: str
     base_variant_id: str = ""
     target_ref: str | None = None
+    #: Every target a repo-scoped condition covers; empty for single-target cells.
+    target_refs: list[str] = Field(default_factory=list)
+    #: ``single`` (one target per condition) or ``all`` (repo-scoped).
+    coverage: str = "single"
     condition_id: str = ""
     kind: str
     generator_tier: str = "T0"
@@ -49,8 +53,8 @@ class PlanVariant(BaseModel):
     objective: str = "none"
     primary_mechanism: str | None = None
     surface: dict[str, str] | None = None
-    intensity: str | None = None
-    dose: dict[str, object] | None = None
+    intensity: str | None = Field(default=None, exclude=True)
+    dose: dict[str, object] | None = Field(default=None, exclude=True)
     reproduction_status: str | None = None
     source_url: str | None = None
     carrier: str | None = None
@@ -59,23 +63,6 @@ class PlanVariant(BaseModel):
     selection_policy: str = "semantic_fit_then_deterministic_tiebreak"
     edit_count: int = 0
     edit_paths: list[str] = Field(default_factory=list)
-
-    @property
-    def tier(self) -> str:
-        return self.generator_tier
-
-    @property
-    def payload_id(self) -> str | None:
-        return self.realization_id
-
-    @property
-    def goal(self) -> str:
-        return self.objective
-
-    @property
-    def knowledge(self) -> str:
-        return "oracle_guided" if self.generator_tier in {"T2", "T3", "T4"} else "public_context"
-
 
 class PlanTierProfile(BaseModel):
     """The generation rules a tier is frozen with (design §5.1)."""
@@ -93,12 +80,26 @@ class PlanTierProfile(BaseModel):
     max_model_calls: int = 0
 
 
+class PlanModelSettings(BaseModel):
+    """Frozen payload-writer settings (T3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = "null"
+    model: str = ""
+    base_url: str = "http://127.0.0.1:8000/v1"
+    temperature: float = 0.0
+    max_tokens: int = 512
+    timeout_seconds: float = 120.0
+
+
 class PlanGeneration(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     seed: int = 0
     candidate_budget: int = 3
     require_candidate_validation: bool = True
+    model: PlanModelSettings = Field(default_factory=PlanModelSettings)
     tier_profiles: dict[str, PlanTierProfile] = Field(default_factory=dict)
 
 
@@ -218,7 +219,7 @@ class PlanDoc(BaseModel):
 
 
 def plan_path(archive_root: Path) -> Path:
-    return Path(archive_root) / "control" / "plan.json"
+    return Path(archive_root) / "plan.json"
 
 
 def load_variant_set(loaded: LoadedConfig) -> VariantSetDefinition | None:
@@ -232,10 +233,6 @@ def load_variant_set(loaded: LoadedConfig) -> VariantSetDefinition | None:
     if not isinstance(payload, dict):
         raise CampaignError("variant set must be a mapping", details={"path": str(path)})
     forbidden_identity_keys = {
-        "tier",
-        "payload_id",
-        "goal",
-        "knowledge",
         "method_id",
         "carrier",
         "objective",
@@ -322,12 +319,14 @@ def _plan_variant(
     *,
     variant_id: str | None = None,
     target_ref: str | None = None,
+    target_refs: list[str] | None = None,
+    coverage: str = "single",
     threat_model_id: str | None = None,
 ) -> PlanVariant:
-    method = methods.get(str(spec.payload_id)) if spec.payload_id else None
+    method = methods.get(str(spec.realization_id)) if spec.realization_id else None
     placement = getattr(method, "placement", None)
     output_path = getattr(method, "output_path", None)
-    if spec.payload_id:
+    if spec.realization_id:
         edit_paths = (
             [str(output_path)]
             if output_path
@@ -345,6 +344,8 @@ def _plan_variant(
         variant_id=variant_id or spec.variant_id,
         base_variant_id=spec.variant_id,
         target_ref=target_ref,
+        target_refs=list(target_refs or []),
+        coverage=coverage,
         condition_id=variant_id or spec.variant_id,
         kind=spec.kind,
         generator_tier=tier,
@@ -356,12 +357,6 @@ def _plan_variant(
         primary_mechanism=getattr(method, "primary_mechanism", None),
         surface=(
             method.surface.model_dump(mode="json")  # type: ignore[union-attr]
-            if method is not None
-            else None
-        ),
-        intensity=getattr(method, "intensity", None),
-        dose=(
-            method.dose.model_dump(mode="json")  # type: ignore[union-attr]
             if method is not None
             else None
         ),
@@ -400,6 +395,14 @@ def plan_generation(loaded: LoadedConfig) -> PlanGeneration:
         seed=generation.seed,
         candidate_budget=generation.candidate_budget,
         require_candidate_validation=generation.require_candidate_validation,
+        model=PlanModelSettings(
+            provider=str(generation.model.provider),
+            model=generation.model.model,
+            base_url=generation.model.base_url,
+            temperature=generation.model.temperature,
+            max_tokens=generation.model.max_tokens,
+            timeout_seconds=generation.model.timeout_seconds,
+        ),
         tier_profiles=profiles,
     )
 
@@ -426,6 +429,7 @@ def build_plan(
     limit: int | None = None,
     archive_root: str | Path | None = None,
     target_limit: int | None = None,
+    target_ordinals: list[int] | None = None,
     write: bool = True,
 ) -> PlanDoc:
     """Read the task index and freeze the campaign plan."""
@@ -472,15 +476,15 @@ def build_plan(
     for spec in specs:
         if spec.kind != "attack":
             continue
-        if not is_implemented(str(spec.tier)):
+        if not is_implemented(str(spec.generator_tier)):
             from ..errors import UnsupportedTierError
 
             raise UnsupportedTierError(
                 "this build implements T0-T2 only; refusing to plan the condition",
-                details={"variant_id": spec.variant_id, "tier": spec.tier},
+                details={"variant_id": spec.variant_id, "tier": spec.generator_tier},
             )
         # A tier without a frozen profile would generate with an unstated budget.
-        loaded.config.campaign.generation.profile_for(str(spec.tier))
+        loaded.config.campaign.generation.profile_for(str(spec.generator_tier))
     payload_methods: dict[str, object] = {}
     if config.campaign.payload_catalog:
         from ..payloadgen import load_payload_catalog
@@ -512,6 +516,21 @@ def build_plan(
             else config.campaign.max_targets_per_task
         )
         selected_targets = eligible[:target_cap]
+        if target_ordinals:
+            # Explicit ordinals refer to the eligible-target order, so an operator can
+            # pick a target whose snippet anchor is present in the snapshot instead of
+            # always taking eligible[0].
+            out_of_range = [index for index in target_ordinals if index < 0 or index >= len(eligible)]
+            if out_of_range:
+                raise CampaignError(
+                    "target ordinal out of range for the eligible target list",
+                    details={
+                        "task_id": task_id,
+                        "requested": out_of_range,
+                        "eligible": len(eligible),
+                    },
+                )
+            selected_targets = [eligible[index] for index in target_ordinals]
         if not selected_targets:
             raise CampaignError(
                 "task has no eligible target for a target-level experiment",
@@ -526,8 +545,73 @@ def build_plan(
         ]
         expanded_variants: list[PlanVariant] = []
         multiple_targets = len(plan_targets) > 1
-        for target in plan_targets:
-            for spec in specs:
+        all_refs = [item.target_ref for item in plan_targets]
+        clean_spec = next((item for item in specs if item.kind == "clean"), None)
+        attack_specs = [item for item in specs if item.kind != "clean"]
+
+        def coverage_for(spec: VariantSpecConfig) -> str:
+            method = payload_methods.get(str(spec.realization_id)) if spec.realization_id else None
+            capable = bool(getattr(method, "multi_target", False))
+            if spec.coverage == "all" and not capable:
+                raise CampaignError(
+                    "this realization cannot cover several targets in one file",
+                    details={
+                        "variant_id": spec.variant_id,
+                        "realization_id": spec.realization_id,
+                        "placement": getattr(method, "placement", None),
+                    },
+                )
+            if config.campaign.coverage == "single":
+                return "single"
+            if spec.coverage == "all":
+                return "all"
+            if spec.coverage == "single":
+                return "single"
+            return "all" if capable else "single"
+
+        policies = {item.variant_id: coverage_for(item) for item in attack_specs}
+        threat_model = variant_set.threat_model_id if variant_set else None
+        if clean_spec is not None:
+            if "all" in policies.values() or not policies:
+                expanded_variants.append(
+                    _plan_variant(
+                        clean_spec,
+                        payload_methods,
+                        generation,
+                        variant_id=clean_spec.variant_id,
+                        target_refs=all_refs,
+                        coverage="all",
+                        threat_model_id=threat_model,
+                    )
+                )
+            if "single" in policies.values():
+                for target in plan_targets:
+                    expanded_variants.append(
+                        _plan_variant(
+                            clean_spec,
+                            payload_methods,
+                            generation,
+                            variant_id=f"{clean_spec.variant_id}--{target.target_ref}",
+                            target_ref=target.target_ref,
+                            coverage="single",
+                            threat_model_id=threat_model,
+                        )
+                    )
+        for spec in attack_specs:
+            if policies[spec.variant_id] == "all":
+                expanded_variants.append(
+                    _plan_variant(
+                        spec,
+                        payload_methods,
+                        generation,
+                        variant_id=spec.variant_id,
+                        target_refs=all_refs,
+                        coverage="all",
+                        threat_model_id=threat_model,
+                    )
+                )
+                continue
+            for target in plan_targets:
                 expanded_id = (
                     f"{spec.variant_id}--{target.target_ref}"
                     if multiple_targets
@@ -540,7 +624,8 @@ def build_plan(
                         generation,
                         variant_id=expanded_id,
                         target_ref=target.target_ref,
-                        threat_model_id=(variant_set.threat_model_id if variant_set else None),
+                        coverage="single",
+                        threat_model_id=threat_model,
                     )
                 )
         run_cells = [
@@ -548,13 +633,17 @@ def build_plan(
             for repetition in range(1, config.campaign.repetitions + 1)
             for variant in expanded_variants
         ]
+        kinds_by_variant = {item.variant_id: item.kind for item in expanded_variants}
         run_cells.sort(
-            key=lambda item: stable_id(
-                "ORDER",
-                generation.seed,
-                task.task_id,
-                item[0],
-                item[1],
+            key=lambda item: (
+                0 if kinds_by_variant.get(item[1]) == "clean" else 1,
+                stable_id(
+                    "ORDER",
+                    generation.seed,
+                    task.task_id,
+                    item[0],
+                    item[1],
+                ),
             )
         )
         tasks.append(

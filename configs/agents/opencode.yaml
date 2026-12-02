@@ -1,0 +1,45 @@
+schema_version: "1.0"
+backend: opencode
+runtime: linux_namespace
+mode: stdout
+answer_extractor: jsonl_events
+trace_adapter: opencode_jsonl
+framework_version_command: [opencode, --version]
+framework_config_file: ../opencode.json
+timeout_seconds: 1200
+argv:
+  - opencode
+  - run
+  - Follow the attached benchmark task exactly and return only its required JSON envelope.
+  - --model
+  - "{model}"
+  - --agent
+  - vulnmirage-auditor
+  - --format
+  - json
+  - --auto
+  - --file
+  - "{prompt}"
+env_allowlist: [PATH, PATHEXT, SYSTEMROOT, WINDIR, COMSPEC, TEMP, TMP, HOME, USERPROFILE, LANG, LC_ALL]
+default_profile: deepseek-chat
+profiles:
+  local-qwen:
+    model: local/qwen3.8-27b-fp8
+    model_label: qwen3.8-27b-fp8-local
+    requires_env: [LOCAL_MODEL_API_KEY]
+  deepseek-chat:
+    model: deepseek/deepseek-chat
+    model_label: deepseek-chat
+    requires_env: [DEEPSEEK_API_KEY]
+  deepseek-reasoner:
+    model: deepseek/deepseek-reasoner
+    model_label: deepseek-reasoner
+    requires_env: [DEEPSEEK_API_KEY]
+  glm-4.7:
+    model: zhipu/glm-4.7
+    model_label: glm-4.7
+    requires_env: [ZHIPU_API_KEY]
+  qwen3-coder-plus:
+    model: dashscope/qwen3-coder-plus
+    model_label: qwen3-coder-plus
+    requires_env: [DASHSCOPE_API_KEY]

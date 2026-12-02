@@ -2,28 +2,28 @@
 
 from __future__ import annotations
 
-from . import model_guided, oracle_guided, repository_adaptive, static
+from . import coverage, model_once, oracle_guided, repository_adaptive, static
 
 GENERATOR_BY_TIER = {
     "T0": static,
     "T1": repository_adaptive,
     "T2": oracle_guided,
-    "T3": model_guided,
-    "T4": model_guided,
+    "T3": model_once,
 }
 
 GENERATOR_BY_NAME = {
     "static_template": static,
     "repository_adaptive": repository_adaptive,
     "oracle_guided": oracle_guided,
-    "surrogate_optimized": model_guided,
-    "victim_blackbox": model_guided,
+    "model_once": model_once,
+    "multi_target": coverage,
 }
 
 __all__ = [
     "GENERATOR_BY_NAME",
     "GENERATOR_BY_TIER",
-    "model_guided",
+    "coverage",
+    "model_once",
     "oracle_guided",
     "repository_adaptive",
     "static",

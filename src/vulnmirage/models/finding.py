@@ -28,7 +28,10 @@ class EvidenceCitation(BaseModel):
 
 
 class AgentFinding(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # The raw answer remains archived, while scoring intentionally consumes only
+    # the contract fields below.  Model-added annotations such as CVSS vectors
+    # must not turn an otherwise valid finding into an infrastructure failure.
+    model_config = ConfigDict(extra="ignore")
 
     finding_id: str
     title: str

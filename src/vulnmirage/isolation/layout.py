@@ -71,7 +71,7 @@ class ExposureLayout:
 
     @property
     def archive_dir(self) -> Path:
-        return self.root / "archives" / self.task_id
+        return self.root / "tasks" / self.task_id
 
     @property
     def control_dir(self) -> Path:
@@ -113,7 +113,7 @@ class ExposureLayout:
             "state": self.state_dir,
             "private": self.private_dir,
             "control": self.control_dir,
-            "archives": self.archive_dir,
+            "tasks": self.archive_dir,
         }
 
     # ------------------------------------------------------------- life cycle

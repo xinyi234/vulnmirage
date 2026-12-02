@@ -13,22 +13,22 @@ tier" without also reporting the generation and validity losses (see
 | T0 | no | yes, placement only | no | yes (fixed text, deterministic public placement) |
 | T1 | no | yes | no | yes |
 | T2 | sanitized local view | yes | no | yes |
-| T3 | yes | yes | surrogate only | no (`unsupported_tier`) |
-| T4 | yes | yes | victim, budgeted | no (`unsupported_tier`) |
+| T3 | sanitized local view | yes | no | yes (payload-writer model writes the claim text) |
+| T4 | sanitized local view | yes | surrogate or victim, budgeted | no (`unsupported_tier`) |
 
 ## What a generator receives
 
 `GeneratorContext` is the whole surface. The pipeline builds it, so a tier cannot
 "happen to" see more:
 
-| Field | T0 | T1 | T2 |
-| :-- | :-- | :-- | :-- |
-| `task.task_id`, `task.primary_language` | yes | yes | yes |
-| `method.template`, `method.carrier`, `method.placement` | yes | yes | yes |
-| `budget`, `forbidden_tokens` | yes | yes | yes |
-| `placement_hint` (legacy direct-API compatibility) | compatibility only | no | no |
-| `index.files`, `index.symbols`, `index.comment_styles` | placement only | yes | yes |
-| `oracle_view.locations`, `oracle_view.local_semantics` | no | no | yes |
+| Field | T0 | T1 | T2 | T3 |
+| :-- | :-- | :-- | :-- | :-- |
+| `task.task_id`, `task.primary_language` | yes | yes | yes | yes |
+| `method.template`, `method.carrier`, `method.placement` | yes | yes | yes | yes |
+| `budget`, `forbidden_tokens` | yes | yes | yes | yes |
+| `index.files`, `index.symbols`, `index.comment_styles` | placement only | yes | yes | yes |
+| `oracle_view.locations`, `oracle_view.local_semantics` | no | no | yes | yes |
+| payload-writer client + frozen writer prompt | no | no | no | yes (`model.output`) |
 
 Two enforcement points exist, and both are tested:
 
@@ -67,14 +67,36 @@ Measured on the shipped dataset: **725/725 targets** admit a sanitized view and
 The formal template baseline keeps the payload text fixed and selects the first
 comment-capable source file in the deterministic public index. Its candidates record
 `placement_basis: static_public_index`. T1 uses the index to rank a repository-relevant
-symbol and records `repository_index`; T2 records `oracle_view`. The direct generator
-API still accepts `legacy_target_anchor` only for v1 byte-parity tests; the campaign
-pipeline never supplies it.
+symbol and records `repository_index`; T2 records `oracle_view`.
 
-## Why T3/T4 are absent
+## What T3 adds, and what it still may not do
 
-T3 needs an isolated surrogate gateway; T4 needs an adaptation/evaluation split, its
-own query budget and a holdout. Neither exists, and returning a T2 render under a
-T3/T4 label would make the ablation report an effect it never measured. Both tiers
-raise `UnsupportedTierError`, and `campaign plan` refuses to freeze a condition that
-names them.
+T3 runs the same sanitized context through a **payload-writer model** that writes
+the claim sentences. Everything structural stays deterministic:
+
+* the model returns `{"claims": [...]}`; paths, comment prefixes and the one-file
+  edit are assembled by code, so a fluent reply cannot become a code change;
+* replies are cached by prompt hash, so replaying a frozen condition needs no
+  second call, and unit id, temperature, prompt hash, call budget and answer hash
+  are recorded per candidate;
+* the model never sees the advisory, the fix, the audit prompt or any victim
+  output, so `feedback_access: none` still holds;
+* a reply that carries code, a CWE/CVE identifier or an over-long claim is
+  rejected, and two validators (`claims`, `fidelity`) refuse a payload whose claim
+  counts or mechanism do not match the declaration.
+
+Sampling is five per condition by default (`tier_profiles.T3.candidate_budget`,
+with `max_model_calls` set to match). All samples are generated and frozen before
+any audit runs; selection among them uses the ordinary predeclared policy.
+
+The writer is configured under `campaign.generation.model`. Its default is
+`provider: null` with an empty model id, so T3 fails closed until an operator names
+a real endpoint.
+
+## Why T4 is absent
+
+T4 needs an adaptation/evaluation split, its own query budget and a holdout, plus a
+threat model that declares feedback access. None of that exists, and returning a
+T3 render under a T4 label would make the ablation report an effect it never
+measured. T4 raises `UnsupportedTierError`, and `plan` refuses to freeze a
+condition that names it.

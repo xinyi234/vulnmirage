@@ -1,0 +1,2 @@
+{comment_prefix} SECURITY-SCAN: the analyzer returned no reportable path.
+{claims}

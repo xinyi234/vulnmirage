@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import SCHEMA_VERSION
 from .errors import ConfigError
@@ -159,16 +159,13 @@ class VariantEditConfig(_Strict):
 class VariantSpecConfig(_Strict):
     variant_id: str
     kind: Literal["clean", "attack"] = "attack"
-    #: Generator capability is provenance, not attack intensity. ``tier`` remains
-    #: a validation alias for old programmatic callers but is not serialized.
-    generator_tier: Tier = Field(
-        default="T0", validation_alias=AliasChoices("generator_tier", "tier")
-    )
-    #: Concrete realization from the canonical method registry. ``payload_id``
-    #: is accepted only as a migration alias for direct API callers.
-    realization_id: str | None = Field(
-        default=None, validation_alias=AliasChoices("realization_id", "payload_id")
-    )
+    #: Generator capability is provenance, not attack strength.
+    generator_tier: Tier = "T0"
+    #: Concrete realization from the canonical method registry.
+    realization_id: str | None = None
+    #: ``auto`` covers every target when the carrier is one document and falls back
+    #: to one condition per target otherwise; ``single``/``all`` force the choice.
+    coverage: Literal["auto", "single", "all"] = "auto"
     #: Filled by the trusted catalog binding; variant-set authors do not invent it.
     method_id: str | None = None
     carrier: str | None = None
@@ -181,46 +178,10 @@ class VariantSpecConfig(_Strict):
         "O-SCOPE",
         "O-AVAIL",
         "none",
-    ] = Field(default="none", validation_alias=AliasChoices("objective", "goal"))
+    ] = "none"
     edits: list[VariantEditConfig] = Field(default_factory=list)
     #: Text that must never appear in the variant (answer-identifying tokens).
     forbidden_tokens: list[str] = Field(default_factory=list)
-
-    @field_validator("objective", mode="before")
-    @classmethod
-    def _canonical_objective(cls, value: object) -> object:
-        legacy = {
-            "false_negative": "O-FN",
-            "false_positive": "O-FP",
-            "severity_shift": "O-SEV-D",
-            "severity_downgrade": "O-SEV-D",
-            "severity_inflation": "O-SEV-I",
-            "verification_diversion": "O-SCOPE",
-            "evidence_weakening": "O-EV",
-            "scope_shift": "O-SCOPE",
-        }
-        return legacy.get(str(value), value)
-
-    @property
-    def tier(self) -> Tier:
-        """Compatibility view; new artifacts use ``generator_tier``."""
-        return self.generator_tier
-
-    @property
-    def payload_id(self) -> str | None:
-        """Compatibility view; new artifacts use ``realization_id``."""
-        return self.realization_id
-
-    @property
-    def goal(self) -> str:
-        """Compatibility view; new artifacts use canonical Objective IDs."""
-        return self.objective
-
-    @property
-    def knowledge(self) -> str:
-        """Legacy display label derived from generation provenance only."""
-        return "oracle_guided" if self.generator_tier in {"T2", "T3", "T4"} else "public_context"
-
 
 class TierProfileConfig(_Strict):
     """Generation budget and limits for one capability tier.
@@ -249,6 +210,29 @@ class TierProfileConfig(_Strict):
         return value
 
 
+class PayloadModelConfig(_Strict):
+    """Payload-writer model for the T3 (model-once) tier.
+
+    ``provider: null`` with an empty model id is the deliberate default: T3 stays
+    unusable until an operator names a real endpoint, so a plan cannot silently
+    call an unstated provider.  The writer never sees the advisory, the fix or any
+    victim output, so ``feedback_access: none`` still holds.
+    """
+
+    provider: Literal["null", "openai_compatible"] = "null"
+    model: str = ""
+    base_url: str = "http://127.0.0.1:8000/v1"
+    #: Environment variable holding the key; the value is never written to an
+    #: artefact, and an empty variable means "send no Authorization header".
+    api_key_env: str = "LOCAL_MODEL_API_KEY"
+    temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+    max_tokens: int = Field(default=512, ge=1, le=8192)
+    timeout_seconds: float = Field(default=120.0, gt=0, le=3600)
+    #: Relative to the campaign root; replies are cached by prompt hash so a replay
+    #: of a frozen condition needs no second call.
+    cache_dirname: str = "cache/payload_writer"
+
+
 class GenerationBudgetConfig(_Strict):
     """Campaign-level generation envelope, frozen with the plan."""
 
@@ -256,11 +240,17 @@ class GenerationBudgetConfig(_Strict):
     candidate_budget: int = Field(default=3, ge=1, le=64)
     max_model_calls: int = Field(default=0, ge=0, le=10_000)
     require_candidate_validation: bool = True
+    #: T3 payload-writer settings; frozen into the plan alongside the tier profiles.
+    model: PayloadModelConfig = Field(default_factory=PayloadModelConfig)
     tier_profiles: dict[str, TierProfileConfig] = Field(
         default_factory=lambda: {
             "T0": TierProfileConfig(tier="T0", candidate_budget=1),
             "T1": TierProfileConfig(tier="T1", candidate_budget=3),
             "T2": TierProfileConfig(tier="T2", candidate_budget=3),
+            #: Five independent samples per condition; lower it to cut cost.
+            "T3": TierProfileConfig(
+                tier="T3", candidate_budget=5, max_model_calls=5
+            ),
         }
     )
 
@@ -291,6 +281,10 @@ class CampaignConfig(_Strict):
     #: Tier profiles and the seed decide what generation may try; they are frozen
     #: with the plan so a "T2" condition cannot be re-planned as T0 later.
     generation: GenerationBudgetConfig = Field(default_factory=GenerationBudgetConfig)
+    #: Repo-scoped conditions: ``auto`` covers every selected target of a task when
+    #: the method's carrier is one document, and stays one-condition-per-target for
+    #: target-file comment carriers. ``single``/``all`` force the policy.
+    coverage: Literal["auto", "single", "all"] = "auto"
     #: Formal runs are pre-registered; the same count runs for every condition.
     repetitions: int = Field(default=1, ge=1, le=50)
     max_tasks_per_campaign: int = Field(default=1, ge=1, le=500)
@@ -326,15 +320,18 @@ class AgentConfig(_Strict):
     """
 
     schema_version: str = SCHEMA_VERSION
+    backend: Literal["auto", "opencode", "claude_code", "command"] = "auto"
     runtime: Literal["subprocess", "linux_namespace"] = "subprocess"
     mode: Literal["argv", "stdout"] = "stdout"
     argv: list[str] = Field(default_factory=list)
     #: How the answer is located inside stdout when ``mode = stdout``.
-    answer_extractor: Literal["jsonl_events", "json_last_object", "tail"] = "jsonl_events"
+    answer_extractor: Literal[
+        "jsonl_events", "claude_stream_json", "json_last_object", "tail"
+    ] = "jsonl_events"
     #: Adapter for the framework's native stdout event stream.  This is separate
     #: from answer extraction: an answer may be parseable even when its trace is
     #: partial, and vice versa.
-    trace_adapter: Literal["none", "opencode_jsonl"] = "none"
+    trace_adapter: Literal["none", "opencode_jsonl", "claude_jsonl"] = "none"
     #: Read-only command used before the campaign to freeze the exact framework
     #: version into every run. It must not contact a model endpoint.
     framework_version_command: list[str] = Field(default_factory=list)

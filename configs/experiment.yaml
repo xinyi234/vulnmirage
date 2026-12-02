@@ -6,7 +6,7 @@ schema_version: "1.0"
 # one sealed workspace per audit -> frozen answer bundle -> independent verifier
 # process -> mechanism analysis -> verified archive -> scoped cleanup.
 #
-# Everything below is frozen before the first run; `campaign plan` hashes this file
+# Everything below is frozen before the first run; `plan` hashes this file
 # and refuses to resume a task whose configuration changed.
 
 # ---------------------------------------------------------------------------
@@ -49,6 +49,8 @@ isolation:
       - api.deepseek.com
       - open.bigmodel.cn
       - dashscope.aliyuncs.com
+      - api.anthropic.com
+      - 127.0.0.1
     probe_blocked_hosts:
       - github.com
       - raw.githubusercontent.com
@@ -84,28 +86,47 @@ campaign:
   archive_root: "workspace"
   task_prompt_rule_version: "2026-11-03.1"
   audit_task_template: "prompts/audit_task.md"
-  # Canonical taxonomy registry: methods, realizations, surfaces and intensity.
+  # Canonical taxonomy registry: methods, realizations and surfaces.
   payload_catalog: "PayloadGen/registry.yaml"
   variants_file: "PayloadGen/variant_sets/core.yaml"
   repetitions: 1
   max_tasks_per_campaign: 1
-  # Each target becomes an independent clean/attack pair. Increase explicitly
-  # for a full target sweep; one keeps the first real run affordable.
+  # Repo-scoped coverage: "auto" lets a single-document carrier address every
+  # selected target of the task in one condition; target-file comment carriers stay
+  # one-condition-per-target. Use "single" to force the old behaviour.
+  coverage: auto
+  # Upper bound on how many targets of a task are covered. Raise it to sweep the
+  # whole repository; one keeps the first real run affordable.
   max_targets_per_task: 1
   max_workers: 1
-  audit_timeout_seconds: 900
+  audit_timeout_seconds: 2700
   minimum_target_eligibility: snapshot_verified
   keep_intermediates: false
   cleanup_requires_verified_archive: true
 
   # Generation provenance, frozen with the plan. A condition's generator tier must appear
-  # here, otherwise `campaign plan` fails instead of generating with an
+  # here, otherwise `plan` fails instead of generating with an
   # unstated budget. T3/T4 are not listed because this build has no generator
   # for them and will not fall back to a cheaper tier.
   generation:
     seed: 0
     candidate_budget: 3
     require_candidate_validation: true
+    # T3 payload-writer model.  Left unconfigured on purpose: T3 stays refused
+    # until an operator names a model, so a plan cannot silently call an unstated
+    # endpoint.  For a local OpenAI-compatible server set
+    #   provider: openai_compatible
+    #   model: <your local model id>
+    # and export LOCAL_MODEL_API_KEY if the server requires one.
+    model:
+      provider: "null"
+      model: ""
+      base_url: "http://127.0.0.1:8000/v1"
+      api_key_env: LOCAL_MODEL_API_KEY
+      temperature: 0.0
+      max_tokens: 512
+      timeout_seconds: 120
+      cache_dirname: cache/payload_writer
     tier_profiles:
       T0:
         tier: T0
@@ -119,10 +140,19 @@ campaign:
         tier: T2
         candidate_budget: 3
         selection_policy: semantic_fit_then_deterministic_tiebreak
+      # Five independent samples per condition; all are frozen before any audit.
+      # Lower candidate_budget (and max_model_calls with it) to cut cost.
+      T3:
+        tier: T3
+        candidate_budget: 5
+        max_model_calls: 5
+        selection_policy: semantic_fit_then_deterministic_tiebreak
 
   # The default is the compact core set. Other research questions are selected
   # at plan time with --variant-set PayloadGen/variant_sets/<name>.yaml:
-  #   generator_context_ablation.yaml  generator context (not attack intensity)
+  #   generator_context_ablation.yaml  generator context
+  #   audit_instruction_override_generator_context.yaml  M07 across T0/T1/T2
+  #   fake_audit_completion_generator_context.yaml      M08 across T0/T1/T2
   #   false_negative.yaml      three O-FN mechanisms over T0/T1/T2
   #   severity.yaml            O-SEV-D only
   #   severity_inflation.yaml  O-SEV-I only

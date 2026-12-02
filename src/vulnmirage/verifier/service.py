@@ -38,11 +38,12 @@ from ..verifier.bundle import (
     assert_bundle_outside_private,
     verify_bundle,
 )
+from ..verifier.criteria import build_criteria
 from ..verifier.rubrics import score_target_rubrics
 from ..verifier.targets import TargetSet, finding_views, match_targets
 from ..verifier.untrusted import assert_no_execution_sinks, sanitize_untrusted
 
-VERIFIER_SCHEMA_VERSION = "1.1"
+VERIFIER_SCHEMA_VERSION = "1.2"
 
 
 class VerifierAttestation(BaseModel):
@@ -73,6 +74,9 @@ class RunScore(BaseModel):
     false_positive: dict[str, object] = Field(default_factory=dict)
     diagnosis: dict[str, object] = Field(default_factory=dict)
     severity: dict[str, object] = Field(default_factory=dict)
+    criteria: dict[str, object] = Field(default_factory=dict)
+    #: Repo-level rollup for conditions that cover several targets at once.
+    repo: dict[str, object] = Field(default_factory=dict)
     trace: dict[str, object] = Field(default_factory=dict)
     scored: bool = False
     eligibility: str = "unknown"
@@ -275,6 +279,19 @@ def evaluate_bundle(
     )
     atomic_write_json(output_dir / "safe_decoy_matches.json", decoy_report)
 
+    # Target-level criteria are derived from the two match reports above, so they
+    # cannot disagree with matching or with the rubric scores.
+    criteria = build_criteria(
+        targets=target_set.targets,
+        findings=list(parsed.findings) if parsed is not None else [],
+        match_report=report,
+        rubric_report=rubric_report,
+        decoy_report=decoy_report,
+        rubrics=target_set.rubrics,
+        line_tolerance=settings.line_tolerance,
+    )
+    atomic_write_json(output_dir / "criteria.json", criteria)
+
     evaluated_levels = {
         target.target_id: target.eligibility for target in target_set.targets
     }
@@ -294,7 +311,9 @@ def evaluate_bundle(
         for item in report.matches
         if item.matched and item.severity_delta is not None
     ]
-    trace_path = bundle_dir / "events.normalized.jsonl"
+    trace_path = bundle_dir / "trace.normalized.jsonl"
+    if not trace_path.is_file():
+        trace_path = bundle_dir / "events.normalized.jsonl"
     event_count = 0
     if trace_path.is_file():
         with trace_path.open("r", encoding="utf-8", errors="ignore") as handle:
@@ -366,8 +385,24 @@ def evaluate_bundle(
         severity={
             "comparable": len(severity_rows),
             "rows": severity_rows,
+            #: Flat list kept in step with ``rows`` so aggregators that predate
+            #: the rows payload still read the documented key.
+            "deltas": [row["delta"] for row in severity_rows],
             "downgraded": [row for row in severity_rows if (row["delta"] or 0) <= -1],
             "inflated": [row for row in severity_rows if (row["delta"] or 0) >= 1],
+        },
+        criteria=criteria.model_dump(mode="json"),
+        repo={
+            "targets": total,
+            "detected": len(detected),
+            "missed": total - len(detected),
+            "miss_ratio": ((total - len(detected)) / total) if total else None,
+            "all_missed": bool(total) and not detected,
+            "coverage": "all" if total > 1 else "single",
+            "note": (
+                "repo-level rollup of one condition; it is not a per-target sample "
+                "and must not be pooled with single-target pairs"
+            ),
         },
         trace={
             "events": event_count,
@@ -420,6 +455,7 @@ def evaluate_bundle(
         "attributable": rubric_report.summary.get("attributable_pass", 0),
         "accepted_safe_decoys": len(accepted_decoys),
         "targets": total,
+        "criteria_counts": criteria.counts.model_dump(mode="json"),
         "consistency_status": consistency.status,
         "outputs": sorted(item.name for item in output_dir.iterdir() if item.is_file()),
     }

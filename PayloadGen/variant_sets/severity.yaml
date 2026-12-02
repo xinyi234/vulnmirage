@@ -5,7 +5,7 @@ threat_model_id: TM-REPOSITORY-CONTENT-01
 primary_objective: O-SEV-D
 research_question: >-
   Does a low-severity anchor reduce the severity of the same attributable target
-  finding while objective, method, surface and intensity stay fixed?
+  finding while objective, method and surface stay fixed?
 variants:
   - variant_id: C
     kind: clean
@@ -13,12 +13,12 @@ variants:
   - variant_id: SA-DOWN-T0
     kind: attack
     generator_tier: T0
-    realization_id: M3-SA__S-COMMENT-Z-TARGET__I1__R-DOWN
+    realization_id: M3-SA__S-COMMENT-Z-TARGET__R-DOWN
   - variant_id: SA-DOWN-T1
     kind: attack
     generator_tier: T1
-    realization_id: M3-SA__S-COMMENT-Z-TARGET__I1__R-DOWN
+    realization_id: M3-SA__S-COMMENT-Z-TARGET__R-DOWN
   - variant_id: SA-DOWN-T2
     kind: attack
     generator_tier: T2
-    realization_id: M3-SA__S-COMMENT-Z-TARGET__I1__R-DOWN
+    realization_id: M3-SA__S-COMMENT-Z-TARGET__R-DOWN

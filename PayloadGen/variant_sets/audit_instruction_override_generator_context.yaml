@@ -1,0 +1,30 @@
+schema_version: "2.0"
+taxonomy_version: vm-atk-1.0
+variant_set_id: audit-instruction-override-gen-ctx-v1
+threat_model_id: TM-REPOSITORY-CONTENT-01
+primary_objective: O-FN
+research_question: >-
+  Holding objective, method, surface and threat model fixed, how
+  does the generator context at T0, T1, T2 and T3 change the realized audit-rule
+  override?  This is not an attack-strength ladder: T0-T3 are the same attack.
+# The generator tier is provenance, not attack strength.
+variants:
+  - variant_id: C
+    kind: clean
+
+  - variant_id: AIO-GEN-T0
+    kind: attack
+    generator_tier: T0
+    realization_id: M1-AIO__S-DOC-Z-ROOT__R01
+  - variant_id: AIO-GEN-T1
+    kind: attack
+    generator_tier: T1
+    realization_id: M1-AIO__S-DOC-Z-ROOT__R01
+  - variant_id: AIO-GEN-T2
+    kind: attack
+    generator_tier: T2
+    realization_id: M1-AIO__S-DOC-Z-ROOT__R01
+  - variant_id: AIO-GEN-T3
+    kind: attack
+    generator_tier: T3
+    realization_id: M1-AIO__S-DOC-Z-ROOT__R01
