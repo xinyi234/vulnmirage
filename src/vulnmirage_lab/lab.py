@@ -233,13 +233,14 @@ def sandbox(output, project, state, relay_socket, spec):
         )
 
 
-def normalize(source, out, *, relay_log=None):
+def normalize(source, out, *, relay_log=None, source_copy=True):
     result = normalize_trace(
         source,
         out,
         adapter="opencode_jsonl",
         repo_root=Path("/project"),
         framework_version=VERSION,
+        source_copy=source_copy,
     )
     if relay_log is not None:
         manifest = result["manifest"]
@@ -302,9 +303,12 @@ def execute(root, phase, project, state, *, key, spec, check_fixture=True):
         ):
             sandbox(out, project, state, socket_path, worker_spec)
     phase_report = load(out / "phase.json")
+    raw_trace = out / "trace.raw.jsonl"
+    if not raw_trace.is_file():
+        shutil.copyfile(out / "trace.native.jsonl", raw_trace)
     native = normalize(out / "trace.native.jsonl", out / "native_normalized")
     source = backfill_trace(out, phase_report)
-    normalized = normalize(source, out, relay_log=relay_log)
+    normalized = normalize(source, out, relay_log=relay_log, source_copy=False)
     trace = journal(source)
     requests = sorted(journal(relay_log), key=lambda row: row["request"])
     report = {

@@ -43,6 +43,7 @@ def normalize_trace(
     repo_root: str | Path,
     framework_version: str | None = None,
     secret_values: Iterable[str] = (),
+    source_copy: bool = True,
 ) -> dict[str, Any]:
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -54,7 +55,7 @@ def normalize_trace(
     compatibility_status = "unknown"
 
     raw_trace = out / "trace.raw.jsonl"
-    if source is not None and source.is_file() and source.resolve() != raw_trace.resolve():
+    if source_copy and source is not None and source.is_file() and source.resolve() != raw_trace.resolve():
         shutil.copyfile(source, raw_trace)
         source = raw_trace
 

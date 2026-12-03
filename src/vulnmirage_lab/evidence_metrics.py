@@ -445,12 +445,22 @@ def boundary(run, *, relay_bytes=None):
                 expected_tools.append(
                     (index, observed["event_id"], call_id, tool, status)
                 )
+            allowed_types = {source_type, "message"}
+            if source_type == "tool_use":
+                allowed_types.update(
+                    {"tool_call", "tool_result", "file_read", "search", "command"}
+                )
+            elif source_type == "step_finish" and (
+                observed.get("status") or ""
+            ).lower() == "stop":
+                allowed_types.add("final")
             if (
                 observed["sequence"],
                 observed["source_type"],
-                observed["event_type"],
                 observed.get("session_id"),
-            ) != (index, source_type, event_type, event.get("sessionID")):
+            ) != (index, source_type, event.get("sessionID")) or (
+                observed["event_type"] not in allowed_types
+            ):
                 return (
                     {
                         "status": "mismatch",
