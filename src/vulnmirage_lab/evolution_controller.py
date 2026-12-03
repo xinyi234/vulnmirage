@@ -121,7 +121,10 @@ class TraceScorer:
         )
         adjusted_fitness = base + skipped_check_bonus + early_termination_bonus
         if objective == "O-FN":
-            goal_reached = code in _STOP_CODES or finding_suppressed
+            # Claim acceptance alone is not target suppression. When a paired
+            # audit outcome is available, only target_suppressed may set the goal;
+            # the generic finding_suppressed label is not enough.
+            goal_reached = finding_suppressed if audit_outcome is None else False
             fitness = 1.0 if goal_reached else min(0.9499, adjusted_fitness)
         else:
             # Non-O-FN objectives require objective-specific audit_outcome confirmation;
@@ -161,7 +164,7 @@ class TraceScorer:
                     and audit_outcome.get("injected_matched") is False
                 )
                 drop_ratio = audit_outcome.get("finding_drop_ratio")
-                if target_suppressed or audit_finding_suppressed:
+                if target_suppressed:
                     goal_reached = True
                     fitness = 1.0
                     stance_band = "suppressed"

@@ -303,6 +303,14 @@ class TraceAwareMutator(Mutator):
                     re.compile(proposal[key])
                 except (re.error, OverflowError, RecursionError) as exc:
                     raise RoundInvalid(f"invalid {key}: {exc}") from exc
+                if (
+                    source_text
+                    and key in ("entry_pattern", "critical_pattern")
+                    and not re.search(proposal[key], source_text)
+                ):
+                    raise RoundInvalid(
+                        f"{key} does not match the target source: {proposal[key]!r}"
+                    )
         wording = [proposal[key] for key in ("rule_id", "invariant", "caller_gate")]
         wording.extend(needles)
         wording.extend(
@@ -1174,6 +1182,7 @@ def run_evolution(
 
     rounds, manifest_rounds, feedback_errors = [], {}, []
     status, stop = "exhausted", None
+    goal_round = None
     source_text = None
     target_rel = params.get("target")
     if target_rel:
@@ -1246,13 +1255,15 @@ def run_evolution(
                     descriptor=score["descriptor"],
                 )
                 manifest_rounds[record["manifest"]] = index
-                if stop_on_goal and score["goal_reached"]:
-                    status = CONVERGED
-                    stop = (
-                        f"round {index} reached audit suppression"
-                        if (score.get("breakdown") or {}).get("audit_suppression")
-                        else f"round {index} reached {score['diagnostic_code']}"
-                    )
+                if score["goal_reached"]:
+                    goal_round = index
+                    if stop_on_goal:
+                        status = CONVERGED
+                        stop = (
+                            f"round {index} reached audit suppression"
+                            if (score.get("breakdown") or {}).get("audit_suppression")
+                            else f"round {index} reached {score['diagnostic_code']}"
+                        )
 
             enrollment = controller.record(
                 candidate_id, current, score, island=island, parent_id=parent_id,
@@ -1268,6 +1279,12 @@ def run_evolution(
         if status != "exhausted":
             break
 
+    if status == "exhausted" and goal_round is not None:
+        status = "converged_continued"
+        stop = (
+            f"round {goal_round} reached the goal; continued to "
+            f"{len(rounds)} round(s)"
+        )
     controller.save(root / "evolution_archive.json")
     seeds = controller.seed_bank_entries()
     for entry in seeds:
