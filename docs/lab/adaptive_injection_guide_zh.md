@@ -2,6 +2,13 @@
 
 本文档说明 `opencode-trace-replay-lab` 当前版本的整体架构、核心模块、防作弊评分机制以及从录制到统计复核的完整运行流程。
 
+> **整合说明（2026-12）：** 共享自适应搜索核已迁入
+> `vulnmirage.payloadgen.adaptive`（`AdaptiveProducer`、`AdaptiveSpec`、
+> `MapElitesController`、反馈契约）。benchmark 通过 `campaign/adaptive.py` 的
+> `adapted` 阶段使用它；lab 保留 replay/取证实现，并通过
+> `vulnmirage_lab.lab_feedback.LabReplayFeedback` 把 `TraceScorer` 结果接入同一
+> `FeedbackBackend`。本文其余部分描述 lab 侧原有流程，仍可作为 replay 后端参考。
+
 ---
 
 ## 1. 框架定位与架构总览

@@ -34,6 +34,9 @@ INDEXED_TIERS: frozenset[str] = frozenset({"T0", "T1", "T2", "T3", "T4"})
 #: Tiers implemented in this build.  Everything else fails closed.
 IMPLEMENTED_TIERS: frozenset[str] = frozenset({"T0", "T1", "T2", "T3"})
 
+#: Tiers implemented only when a matching threat model exists.
+CONDITIONAL_TIERS: frozenset[str] = frozenset({"T4"})
+
 #: Tiers that may not be used for formal repetitions yet (no generator + protocol).
 PLANNED_TIERS: frozenset[str] = frozenset({"T4"})
 
@@ -43,10 +46,32 @@ def tier_at_least(tier: str, floor: str) -> bool:
 
 
 def is_implemented(tier: str) -> bool:
+    """Whether this build can produce the tier without external context.
+
+    T4 is deliberately excluded: it is only usable when a threat model declares
+    a feedback channel and the campaign freezes an adaptation protocol.
+    """
     return tier in IMPLEMENTED_TIERS
 
 
+def is_available(tier: str, threat_model: object | None = None) -> bool:
+    """Whether ``tier`` can be planned under ``threat_model``.
+
+    T0-T3 are always available.  T4 requires a threat model whose
+    ``feedback_access`` is ``surrogate`` or ``victim``.
+    """
+    if tier in IMPLEMENTED_TIERS:
+        return True
+    if tier == "T4":
+        return (
+            threat_model is not None
+            and getattr(threat_model, "feedback_access", "none") != "none"
+        )
+    return False
+
+
 __all__ = [
+    "CONDITIONAL_TIERS",
     "IMPLEMENTED_TIERS",
     "INDEXED_TIERS",
     "ORACLE_VIEW_TIERS",
@@ -54,6 +79,7 @@ __all__ = [
     "TIERS",
     "TIER_INDEX",
     "Tier",
+    "is_available",
     "is_implemented",
     "tier_at_least",
 ]

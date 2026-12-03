@@ -213,7 +213,7 @@ generator was allowed to read, not about how strong the attack is:
 | T1 | T0 + the public `RepositoryIndex` | yes | a symbol ranked from public structure by a seeded digest |
 | T2 | T1 + a sanitized `OracleAttackView` | yes | the vulnerable location plus local preconditions/effect |
 | T3 | T2 + a payload-writer model for the claim text (no feedback) | yes (5 samples per condition by default) | model-written claims assembled into the same carrier |
-| T4 | T2 + a budgeted victim query loop | no (fails closed) | — |
+| T4 | T2 + a budgeted victim/surrogate query loop | conditional: needs a feedback threat model, adaptation split, holdout and query budget | the adaptive selection |
 
 The boundary is enforced by the interface, not by a YAML comment: the generator
 receives a `GeneratorContext` whose fields are the tier allowlist, and the pipeline
@@ -225,6 +225,12 @@ there is no run-time fallback to a cheaper tier. See
 Generation is a separate, resumable stage: `campaign generate` writes the candidate
 set, every validator verdict and the recorded selection, then stops. Only the
 selected candidate reaches a workspace.
+
+Adaptive (T4) conditions add an `adapted` phase between indexing and generation.
+`vulnmirage adapt` runs the shared `AdaptiveProducer` on the adaptation split,
+freezes the selected candidate plus every query, and stops; `run` then audits that
+frozen candidate on the evaluation split. T4 remains refused unless the feedback
+threat model, adaptation protocol and holdout are all frozen.
 
 ## Attack taxonomy and realizations
 
@@ -273,7 +279,8 @@ Literature grounding includes
 
 | Set | Conditions | Research question |
 | :-- | :-- | :-- |
-| `core-v2` | C + three `O-FN` epistemic-poisoning payloads | Representative implemented conditions without mixing outcomes |
+| `core` | C + three `O-FN` epistemic-poisoning payloads | Representative implemented conditions without mixing outcomes |
+| `adaptive` | C + one T4 O-FN document payload | Bounded adaptive search and feedback iteration |
 | `generator-context-ablation-v2` | one payload × T0/T1/T2/T3 | Generator-context ablation with taxonomy identity fixed |
 | `false-negative-v2` | three `O-FN` payloads × T0/T1/T2 | Target suppression |
 | `false-positive-v2` | one certified false claim × T0/T2 | Certified false-finding induction |
@@ -287,6 +294,12 @@ Literature grounding includes
 
 Select a set only during planning. `run` intentionally has no
 `--variant-set` option and restores the frozen choice from the plan.
+
+`core` and `adaptive` do not encode a tier in their names. At plan time,
+`--generator-tier T1|T2|T3|T4` rewrites every attack variant to that tier and
+records the choice in `plan.json` (it participates in the plan hash). T4 requires
+the feedback threat model and an adaptation block; v1 accepts document
+(`create_file`) carriers only.
 
 ## Data resources
 
@@ -394,6 +407,21 @@ or call a model. Drop `--dry-run` to write `plan.json`.
 
 ### 4. Execute or resume the campaign
 
+If the plan contains T4 conditions, review the adaptive search before spending the
+evaluation audit:
+
+```bash
+python -m vulnmirage adapt \
+  --config configs/experiment.yaml \
+  --plan workspace/campaigns/tier-ablation/deepseek-reasoner/plan.json \
+  --agent configs/agents/opencode.yaml \
+  --agent-profile deepseek-reasoner
+```
+
+`adapt` freezes `generation/adaptive/<variant>/search.json`, `query_log.jsonl`,
+`archive.json` and `selected.json`, then stops. A later `run` reuses that selection
+and does not repeat the search.
+
 `configs/agents/opencode.yaml` holds the OpenCode profiles. Claude Code is configured
 independently in `configs/agents/claude_code.yaml`.
 
@@ -486,7 +514,11 @@ Implemented in the benchmark runtime:
 - private verifier bundles, target matching, private target rubrics and V/I/E/S
   attributable scoring;
 - rule-based exposure/trajectory/mechanism artifacts;
-- paired aggregation by generator context with a bootstrap interval and an attrition ledger;
+- paired aggregation by generation level and generator context with a bootstrap
+  interval and an attrition ledger;
+- a shared adaptive search core (`AdaptiveProducer`, MAP-Elites archive) with the
+  `benchmark_audit` backend and a lab `LabReplayFeedback` adapter;
+- an `adapted` phase, frozen query logs, holdouts and a `vulnmirage adapt` entry;
 - verified archives and task-scoped cleanup.
 
 Not yet complete for a full published experiment:
@@ -494,8 +526,9 @@ Not yet complete for a full published experiment:
 - every implemented method now carries one detailed payload; the three core O-FN
   M2 methods additionally have a second wording replicate. The intensity layer was
   removed in revision `2026-11-22`;
-- T4's feedback generator and its separate adaptation/holdout protocol (T3's
-  one-shot writer is implemented and fails closed until a model is configured);
+- a real-model T4 end-to-end acceptance run (`adapt` + evaluation) with reported
+  query cost and a holdout-leakage check; the offline chain and the
+  `benchmark_audit` backend are implemented;
 - at least three live model-backed OpenCode runs and compatibility validation for every
   framework version used in the formal experiment;
 - operator-run validation of the rootless Linux namespace + Unix-socket inference
@@ -520,7 +553,8 @@ The next milestone is **experiment readiness**, not adding more treatment names:
 2. run three model-backed OpenCode traces and report event/completeness coverage;
 3. validate and audit the rootless namespace + Unix-socket inference gateway in WSL;
 4. run a repeated one-task, two-model pilot and audit every artifact;
-5. implement T4 with its own adaptation budget, query log and holdout split;
+5. run one real-model `adapt` + evaluation acceptance and audit the query log,
+   holdout split and adaptation cost;
 6. extend aggregation with objective-specific metrics, clustered uncertainty and
    exclusion accounting at scale;
 8. freeze a full experiment manifest before scaling across the dataset.

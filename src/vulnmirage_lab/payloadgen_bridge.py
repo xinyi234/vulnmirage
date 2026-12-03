@@ -17,8 +17,10 @@ from vulnmirage.payloadgen.render import render_template, resolve_template_path
 from . import spoof_injector as si
 
 
-GENERATOR_TIERS = ("T0", "T1", "T2", "T3")
+GENERATOR_TIERS = ("T0", "T1", "T2", "T3", "T4")
 RUNTIME_TIERS = ("T0", "T1", "T2")
+#: T4 is adaptive: it needs a feedback backend and cannot be staged offline.
+ADAPTIVE_TIERS = ("T4",)
 T2_REQUIRED_SLOTS = frozenset({"precondition", "boundary_claim", "dangerous_effect"})
 ENTRY_PATTERN = r"static cJSON_bool parse_object"
 CRITICAL_PATTERN = r"input_buffer->offset\+\+"
@@ -81,6 +83,11 @@ def resolve_realization(
     """Resolve one method/realization/tier against the trusted catalog."""
     if generator_tier not in GENERATOR_TIERS:
         raise si.InjectionError(f"unknown generator tier {generator_tier!r}")
+    if generator_tier in ADAPTIVE_TIERS:
+        raise si.InjectionError(
+            "T4 is adaptive; stage it through the benchmark adaptive producer, "
+            "not the offline PayloadGen bridge"
+        )
     catalog, registry = _catalog(payloadgen_root)
     methods = catalog.method_map()
     method_def = methods.get(method_id)

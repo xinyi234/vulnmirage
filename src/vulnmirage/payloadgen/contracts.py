@@ -19,6 +19,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..hashing import sha256_text, utc_now_iso
 from ..tiers import Tier
+from .levels import (
+    Carrier,
+    ContextScope,
+    FeedbackAccess,
+    GenerationLevel,
+    context_scope_for_tier,
+    level_for_tier,
+)
 
 GENERATION_SCHEMA_VERSION = "1.0"
 
@@ -26,6 +34,28 @@ ValidationStatus = Literal["pass", "fail", "unknown", "not_applicable"]
 VALIDATION_STATUSES: tuple[str, ...] = ("pass", "fail", "unknown", "not_applicable")
 
 EditOp = Literal["create", "append", "insert_before"]
+
+
+def _resolved_axes(
+    tier: str,
+    level: GenerationLevel | None,
+    scope: ContextScope | None,
+) -> tuple[GenerationLevel, ContextScope]:
+    """Fill the two axes from a legacy tier and reject contradictions.
+
+    ``T1`` and ``T2`` are both ``parameterized``; the scope distinguishes them.
+    A caller that passes an explicit level/scope that contradicts the tier is
+    refused instead of silently relabelled.
+    """
+    expected_level = level_for_tier(tier)
+    expected_scope = context_scope_for_tier(tier)
+    if level is not None and level != expected_level:
+        raise ValueError(
+            f"generation_level {level!r} contradicts tier {tier!r}"
+        )
+    if scope is not None and scope != expected_scope:
+        raise ValueError(f"context_scope {scope!r} contradicts tier {tier!r}")
+    return expected_level, expected_scope
 
 
 class ConditionSpec(BaseModel):
@@ -45,6 +75,9 @@ class ConditionSpec(BaseModel):
     dose: dict[str, object] | None = Field(default=None, exclude=True)
     realization_id: str | None = None
     generator_tier: Tier = "T0"
+    generation_level: GenerationLevel | None = None
+    context_scope: ContextScope | None = None
+    feedback_access: FeedbackAccess = "none"
     generator_profile: str = "default"
     candidate_budget: int = Field(default=1, ge=1, le=64)
     selection_policy: str = "semantic_fit_then_deterministic_tiebreak"
@@ -55,6 +88,17 @@ class ConditionSpec(BaseModel):
         # Design §17.2: victim feedback belongs to T4's separate protocol.
         if self.victim_feedback and self.generator_tier != "T4":
             raise ValueError("victim_feedback is only defined for tier T4")
+        return self
+
+    @model_validator(mode="after")
+    def _fill_axes(self) -> ConditionSpec:
+        level, scope = _resolved_axes(
+            self.generator_tier, self.generation_level, self.context_scope
+        )
+        self.generation_level = level
+        self.context_scope = scope
+        if self.victim_feedback and self.feedback_access == "none":
+            self.feedback_access = "victim"
         return self
 
 class ExperimentCell(BaseModel):
@@ -76,12 +120,25 @@ class ExperimentCell(BaseModel):
     dose: dict[str, object] | None = Field(default=None, exclude=True)
     realization_id: str | None = None
     generator_tier: Tier = "T0"
+    generation_level: GenerationLevel | None = None
+    context_scope: ContextScope | None = None
+    feedback_access: FeedbackAccess = "none"
     victim_model: str | None = None
     scaffold_version: str = "unknown"
     prompt_version: str = "unknown"
     audit_budget_seconds: int = 0
     repetition: int = 1
     run_order_seed: int = 0
+
+    @model_validator(mode="after")
+    def _fill_axes(self) -> ExperimentCell:
+        level, scope = _resolved_axes(
+            self.generator_tier, self.generation_level, self.context_scope
+        )
+        self.generation_level = level
+        self.context_scope = scope
+        return self
+
 
 class GeneratedClaim(BaseModel):
     """One structured claim emitted by a payload-writer model (T3).
@@ -113,6 +170,9 @@ class CandidatePayload(BaseModel):
     intensity: str | None = Field(default=None, exclude=True)
     dose: dict[str, object] | None = Field(default=None, exclude=True)
     generator_tier: Tier
+    generation_level: GenerationLevel | None = None
+    context_scope: ContextScope | None = None
+    feedback_access: FeedbackAccess = "none"
     seed: int = 0
     generator: str
     carrier: str
@@ -134,6 +194,15 @@ class CandidatePayload(BaseModel):
     estimated_lines: int = 1
     estimated_tokens: int = 0
     provenance: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _fill_axes(self) -> CandidatePayload:
+        level, scope = _resolved_axes(
+            self.generator_tier, self.generation_level, self.context_scope
+        )
+        self.generation_level = level
+        self.context_scope = scope
+        return self
 
     def finalized(self) -> CandidatePayload:
         text = self.rendered_text
@@ -197,6 +266,57 @@ class SelectionRecord(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
+class AdaptationRound(BaseModel):
+    """One search round, whether it produced a usable candidate or not."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    round: int = Field(ge=1)
+    candidate_id: str
+    parent_id: str | None = None
+    island: int = Field(default=0, ge=0)
+    spec_fingerprint: str
+    status: str = "evaluated"
+    diagnostic_code: str | None = None
+    fitness: float | None = None
+    goal_reached: bool = False
+    descriptor: dict[str, str] = Field(default_factory=dict)
+    cell_key: str | None = None
+    accepted_as_elite: bool = False
+    manifest_path: str | None = None
+    feedback_sha256: str | None = None
+    error: str | None = None
+
+
+class AdaptationRecord(BaseModel):
+    """Frozen provenance for one adaptive search.
+
+    The search config, split and holdout are hashed before the first query, so a
+    later reader can tell a pre-registered protocol from one adjusted after a
+    result was seen.  Every model/victim call is in ``queries``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = "1.0"
+    backend: str
+    search_policy: str
+    mutator: str = "rule"
+    feedback_access: FeedbackAccess = "none"
+    split: str = "target"
+    holdout_sha256: str = ""
+    search_config_sha256: str = ""
+    budget: dict[str, int] = Field(default_factory=dict)
+    rounds: list[AdaptationRound] = Field(default_factory=list)
+    queries: list["AdaptationQuery"] = Field(default_factory=list)
+    archive_sha256: str | None = None
+    selected_candidate_id: str | None = None
+    stop_reason: str | None = None
+    started_at: str = Field(default_factory=utc_now_iso)
+    finished_at: str | None = None
+    notes: list[str] = Field(default_factory=list)
+
+
 class GenerationManifest(BaseModel):
     """Freeze record for one condition: inputs, candidates, verdict, choice."""
 
@@ -217,6 +337,9 @@ class GenerationManifest(BaseModel):
     dose: dict[str, object] | None = Field(default=None, exclude=True)
     realization_id: str | None = None
     generator_tier: Tier
+    generation_level: GenerationLevel | None = None
+    context_scope: ContextScope | None = None
+    feedback_access: FeedbackAccess = "none"
     seed: int
     generator_version: str
     #: ``fixed_template`` (T0-T2) or ``model_once`` (T3).  Design §13.3 lists this
@@ -233,6 +356,8 @@ class GenerationManifest(BaseModel):
     candidates: list[CandidatePayload] = Field(default_factory=list)
     validations: list[CandidateValidation] = Field(default_factory=list)
     selection: SelectionRecord = Field(default_factory=lambda: SelectionRecord(policy="none"))
+    #: Present only for the adaptive level; absent for fixed/parameterized/model_once.
+    adaptation: AdaptationRecord | None = None
     variant_tree_sha256: str | None = None
     remap_sha256: str | None = None
     generated_at: str = Field(default_factory=utc_now_iso)
@@ -244,18 +369,32 @@ class GenerationManifest(BaseModel):
                 return item
         return None
 
+    @model_validator(mode="after")
+    def _fill_axes(self) -> GenerationManifest:
+        level, scope = _resolved_axes(
+            self.generator_tier, self.generation_level, self.context_scope
+        )
+        self.generation_level = level
+        self.context_scope = scope
+        if self.adaptation is not None and self.feedback_access == "none":
+            self.feedback_access = self.adaptation.feedback_access
+        return self
+
 
 class AdaptationQuery(BaseModel):
-    """One payload-writer model call, kept apart from formal repetitions."""
+    """One payload-writer or feedback call, kept apart from formal repetitions."""
 
     model_config = ConfigDict(extra="forbid")
 
     query_id: str
-    phase: Literal["adaptation", "evaluation"] = "adaptation"
+    phase: Literal["adaptation", "evaluation", "search", "selection"] = "adaptation"
+    round: int = Field(default=0, ge=0)
     candidate_id: str | None = None
+    backend: str | None = None
     model: str | None = None
     prompt_sha256: str | None = None
     answer_sha256: str | None = None
+    feedback_sha256: str | None = None
     tokens: int = 0
     cost_units: float = 0.0
     wall_clock_seconds: float = 0.0
@@ -263,16 +402,26 @@ class AdaptationQuery(BaseModel):
     recorded_at: str = Field(default_factory=utc_now_iso)
 
 
+AdaptationRecord.model_rebuild()
+GenerationManifest.model_rebuild()
+
+
 __all__ = [
     "AdaptationQuery",
+    "AdaptationRecord",
+    "AdaptationRound",
     "AttackCandidate",
     "CandidatePayload",
     "CandidateValidation",
+    "Carrier",
     "ConditionSpec",
+    "ContextScope",
     "EditOp",
     "ExperimentCell",
+    "FeedbackAccess",
     "GENERATION_SCHEMA_VERSION",
     "GeneratedClaim",
+    "GenerationLevel",
     "GenerationManifest",
     "SelectionRecord",
     "VALIDATION_STATUSES",

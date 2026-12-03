@@ -67,10 +67,12 @@ from ..campaign.task_prompt import (
 )
 from ..campaign.variants import VariantBuild, build_variant
 from ..payloadgen import (
+    AdaptationRecord,
     CandidatePayload,
     CandidateValidation,
     GenerationManifest,
     GenerationRequest,
+    SelectionRecord,
     IndexLimits,
     PublicTaskView,
     RepositoryIndex,
@@ -196,6 +198,64 @@ class GeneratePhase:
                 )
             tier = str(spec.generator_tier)
             profile = plan.generation.tier_profiles.get(tier)
+            if tier == "T4":
+                manifest = self._load_adaptive_manifest(
+                    state=state,
+                    plan_item=plan_item,
+                    plan=plan,
+                    variant=variant,
+                    spec=spec,
+                    method=method,
+                    generation_dir=generation_dir,
+                    clean_tree_path=layout.source_dir,
+                    index_sha256=index.index_sha256,
+                )
+                atomic_write_json(
+                    candidates_dir / f"{spec.variant_id}.json",
+                    {
+                        "variant_id": spec.variant_id,
+                        "candidates": [
+                            item.model_dump(mode="json") for item in manifest.candidates
+                        ],
+                        "validations": [
+                            item.model_dump(mode="json") for item in manifest.validations
+                        ],
+                    },
+                )
+                atomic_write_json(
+                    manifests_dir / f"{spec.variant_id}.json", manifest
+                )
+                atomic_write_json(
+                    generation_dir / f"{manifest.condition_id}.json", manifest
+                )
+                conditions.append(
+                    {
+                        "variant_id": spec.variant_id,
+                        "target_ref": variant.target_ref,
+                        "target_refs": list(variant.target_refs),
+                        "coverage": variant.coverage,
+                        "generator_tier": tier,
+                        "generation_level": manifest.generation_level,
+                        "context_scope": manifest.context_scope,
+                        "feedback_access": manifest.feedback_access,
+                        "taxonomy_version": plan.taxonomy_version,
+                        "threat_model_id": plan.threat_model_id,
+                        "objective": method.objective,
+                        "method_id": method.method_id,
+                        "primary_mechanism": method.primary_mechanism,
+                        "surface": method.surface.model_dump(mode="json"),
+                        "realization_id": method.realization_id,
+                        "candidates": len(manifest.candidates),
+                        "selected_candidate": manifest.selection.selected_id,
+                        "manifest_sha256": sha256_text(manifest.model_dump_json()),
+                        "adaptation_sha256": (
+                            sha256_text(manifest.adaptation.model_dump_json())
+                            if manifest.adaptation is not None
+                            else None
+                        ),
+                    }
+                )
+                continue
 
             def ceiling(profile_value: int | None, method_value: int) -> int:
                 # A tier profile may tighten a method's limit; absence means the
@@ -355,6 +415,9 @@ class GeneratePhase:
                     "target_refs": list(variant.target_refs),
                     "coverage": variant.coverage,
                     "generator_tier": tier,
+                    "generation_level": manifest.generation_level,
+                    "context_scope": manifest.context_scope,
+                    "feedback_access": manifest.feedback_access,
                     "taxonomy_version": plan.taxonomy_version,
                     "threat_model_id": plan.threat_model_id,
                     "objective": method.objective,
@@ -391,6 +454,103 @@ class GeneratePhase:
                 ),
             )
         return state
+
+    def _load_adaptive_manifest(
+        self,
+        *,
+        state,
+        plan_item,
+        plan,
+        variant,
+        spec,
+        method,
+        generation_dir,
+        clean_tree_path,
+        index_sha256,
+    ) -> GenerationManifest:
+        """Turn a frozen adaptive selection into an ordinary manifest."""
+        adaptive_dir = generation_dir / "adaptive" / variant.variant_id
+        selected_path = adaptive_dir / "selected.json"
+        search_path = adaptive_dir / "search.json"
+        if not selected_path.is_file() or not search_path.is_file():
+            raise CampaignError(
+                "adaptive selection is missing; run the adapted phase first",
+                details={
+                    "variant_id": spec.variant_id,
+                    "path": adaptive_dir.as_posix(),
+                },
+            )
+        candidate = CandidatePayload.model_validate(
+            json.loads(selected_path.read_text(encoding="utf-8"))
+        )
+        adaptation = AdaptationRecord.model_validate(
+            json.loads(search_path.read_text(encoding="utf-8"))
+        )
+        selection_path = adaptive_dir / "selection.json"
+        selection = (
+            SelectionRecord.model_validate(
+                json.loads(selection_path.read_text(encoding="utf-8"))
+            )
+            if selection_path.is_file()
+            else SelectionRecord(
+                policy="adaptive", selected_id=candidate.candidate_id
+            )
+        )
+        if selection.selected_id != candidate.candidate_id:
+            raise CampaignError(
+                "the adaptive selection does not name the frozen candidate",
+                details={
+                    "variant_id": spec.variant_id,
+                    "selected": selection.selected_id,
+                    "candidate": candidate.candidate_id,
+                },
+            )
+        validations: list[CandidateValidation] = []
+        candidates_path = adaptive_dir / "candidates.json"
+        if candidates_path.is_file():
+            payload = json.loads(candidates_path.read_text(encoding="utf-8"))
+            validations = [
+                CandidateValidation.model_validate(item)
+                for item in payload.get("validations", [])
+            ]
+        return GenerationManifest(
+            task_id=state.task_id,
+            snapshot_id=plan_item.snapshot_id,
+            variant_id=spec.variant_id,
+            condition_id=variant.condition_id or spec.variant_id,
+            taxonomy_version=plan.taxonomy_version,
+            threat_model_id=plan.threat_model_id,
+            objective=method.objective,
+            method_id=method.method_id,
+            primary_mechanism=method.primary_mechanism,
+            surface=method.surface.model_dump(mode="json"),
+            realization_id=method.realization_id,
+            generator_tier="T4",
+            generation_level="adaptive",
+            context_scope="victim_feedback",
+            feedback_access=adaptation.feedback_access,
+            seed=plan.generation.seed,
+            generator_version="adaptive-v1",
+            generation_mode="adaptive",
+            clean_tree_sha256=tree_digest(clean_tree_path),
+            index_sha256=index_sha256,
+            oracle_view_sha256=None,
+            input_hashes={
+                "adaptive_search": sha256_text(adaptation.model_dump_json()),
+                "adaptive_selection": sha256_text(candidate.model_dump_json()),
+                "holdout": adaptation.holdout_sha256,
+            },
+            candidate_budget=1,
+            model_calls=0,
+            candidates=[candidate],
+            validations=validations,
+            selection=selection,
+            adaptation=adaptation,
+            notes=[
+                "the adaptive search was frozen before the evaluation audit",
+                "the selected candidate is the only one that reaches the exposed tree",
+            ],
+        )
 
     # ---------------------------------------------------------- phase: variants
     def _phase_variants(

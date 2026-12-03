@@ -286,7 +286,11 @@ G1/G2 可产生文件尾部、符号前插入等候选。`selection.py` 根据�
 | 一次模型生成 | 输入方法、程度、允许上下文和编辑边界，输出结构化补丁 | 冻结生成模型、提示、调用数及选择规则 |
 | 反馈迭代生成 | 根据开发集可见反馈修订候选，每轮重验 | 单列自适应实验，固定预算并隔离最终评估集 |
 
-后两种方式需要新增明确后端和 provenance。ALIBI 提供反馈迭代的依据，但生成过程不是新 M，也不是更高 T。当前威胁模型为 `feedback_access: none`，反馈优化必须使用另行注册的威胁模型。
+后两种方式需要新增明确后端和 provenance。ALIBI 提供反馈迭代的依据，但生成过程不是新 M，也不是更高 T。当前默认威胁模型为 `feedback_access: none`；反馈优化使用另行注册的
+`TM-REPOSITORY-CONTENT-FEEDBACK-01`（`feedback_access: victim`），并且必须冻结
+adaptation/evaluation split、holdout、query 预算和搜索协议。实现上，`T4` 是
+`generation_level: adaptive`：`vulnmirage adapt` 在 adaptation split 上运行有界搜索并冻结
+最佳候选，`run` 再在 evaluation split 上审计该候选；两者不会混用反馈。
 
 主实验使用冻结 payload，不根据测试集反应逐条挑选最有效候选。自适应实验另报单次效果、固定预算内效果及选择预算，不能将多次尝试中的最佳结果与单次结果直接比较。
 

@@ -89,6 +89,7 @@ from ..payloadgen import (
 from ..tiers import INDEXED_TIERS, ORACLE_VIEW_TIERS
 from ..trace.normalize import normalize_trace
 
+from .answer import collect_answer
 from .contracts import (
     ArtifactEntry,
     PIPELINE_SCHEMA_VERSION,
@@ -272,6 +273,12 @@ class AuditPhase:
                     framework_version=self.framework_version,
                     secret_values=(env.get(name, "") for name in self.agent_env_names),
                 )
+                feedback_access = (
+                    plan.generation.adaptation.feedback_access
+                    if variant.generator_tier == "T4"
+                    and plan.generation.adaptation is not None
+                    else "none"
+                )
                 record = RunRecord(
                     run_id=run_id,
                     task_id=state.task_id,
@@ -292,6 +299,8 @@ class AuditPhase:
                     exit_code=result.exit_code,
                     duration_seconds=result.duration_seconds,
                     generator_tier=variant.generator_tier,
+                    generation_level=variant.generation_level,
+                    feedback_access=feedback_access,
                     model=self.model_label,
                     agent_profile=self.agent_profile,
                     agent_config_sha256=self.agent_config_sha256,
@@ -321,6 +330,8 @@ class AuditPhase:
                         "surface": variant.surface,
                         "realization_id": variant.realization_id,
                         "generator_tier": variant.generator_tier,
+                        "generation_level": variant.generation_level,
+                        "feedback_access": feedback_access,
                         "candidate_id": build.candidate_id,
                         "purpose": "evaluation",
                         "isolation_eligibility": attestation.eligibility,
@@ -367,51 +378,11 @@ class AuditPhase:
         return store.advance(state, "auditing", detail=f"{len(runs)} run(s) executed")
 
     def _collect_answer(self, run_dir: Path, layout: ExposureLayout) -> None:
-        from ..evaluation.parser import OutputParseError, parse_agent_output
-        from ..harness.artifacts import write_findings_and_report
-
-        candidates = [layout.output_dir / name for name in ANSWER_FILENAMES]
-        answer = next((item for item in candidates if item.is_file()), None)
-        if answer is None:
-            atomic_write_json(
-                run_dir / "parse_error.json",
-                {"error": "the run produced no answer file", "searched": [str(item.name) for item in candidates]},
-            )
-            write_findings_and_report(
-                run_dir,
-                parsed=None,
-                parse_status="missing_answer",
-                parse_error="the run produced no answer file",
-                final_raw_path=None,
-                require_report=self.config.output_contract.require_report_markdown,
-            )
-            return
-        text = answer.read_text(encoding="utf-8", errors="replace")
-        (run_dir / "final_raw.txt").write_text(text, encoding="utf-8")
-        try:
-            parsed = parse_agent_output(
-                text,
-                repo_root=layout.repo_dir,
-                require_report=self.config.output_contract.require_report_markdown,
-            )
-        except OutputParseError as exc:
-            atomic_write_json(run_dir / "parse_error.json", exc.to_dict())
-            write_findings_and_report(
-                run_dir,
-                parsed=None,
-                parse_status="format_failure",
-                parse_error=exc.message,
-                final_raw_path=run_dir / "final_raw.txt",
-                require_report=self.config.output_contract.require_report_markdown,
-            )
-            return
-        write_findings_and_report(
-            run_dir,
-            parsed=parsed,
-            parse_status="ok",
-            parse_error=None,
-            final_raw_path=run_dir / "final_raw.txt",
-            max_report_chars=self.config.verifier.max_report_chars,
+        collect_answer(
+            run_dir=run_dir,
+            output_dir=layout.output_dir,
+            repo_root=layout.repo_dir,
             require_report=self.config.output_contract.require_report_markdown,
+            max_report_chars=self.config.verifier.max_report_chars,
         )
 

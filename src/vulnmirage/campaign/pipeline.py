@@ -97,6 +97,7 @@ from ..tiers import INDEXED_TIERS, ORACLE_VIEW_TIERS
 from ..trace.normalize import normalize_trace
 
 from .archive import ArchivePhase
+from .adaptive import AdaptPhase
 from .audit import AuditPhase
 from .contracts import PIPELINE_SCHEMA_VERSION
 from .evaluate import EvaluatePhase
@@ -105,7 +106,9 @@ from .prepare import PreparePhase
 
 
 # ------------------------------------------------------------------- pipeline
-class CampaignRunner(PreparePhase, GeneratePhase, AuditPhase, EvaluatePhase, ArchivePhase):
+class CampaignRunner(
+    PreparePhase, AdaptPhase, GeneratePhase, AuditPhase, EvaluatePhase, ArchivePhase
+):
     def __init__(
         self,
         loaded: LoadedConfig,
@@ -159,6 +162,7 @@ class CampaignRunner(PreparePhase, GeneratePhase, AuditPhase, EvaluatePhase, Arc
         limit: int | None = None,
         target_limit: int | None = None,
         target_ordinals: list[int] | None = None,
+        generator_tier: str | None = None,
     ) -> PlanDoc:
         if self._plan is None:
             self._plan = build_plan(
@@ -168,6 +172,7 @@ class CampaignRunner(PreparePhase, GeneratePhase, AuditPhase, EvaluatePhase, Arc
                 limit=limit,
                 target_limit=target_limit,
                 target_ordinals=target_ordinals,
+                generator_tier=generator_tier,
                 archive_root=self.root,
             )
         return self._plan
@@ -266,11 +271,15 @@ class CampaignRunner(PreparePhase, GeneratePhase, AuditPhase, EvaluatePhase, Arc
             "generation": doc.generation.model_dump(mode="json"),
         }
 
-    def generate_only(self, task_id: str) -> dict[str, object]:
-        """Run download -> prepare -> index -> generate, and stop before building trees.
+    def generate_only(
+        self, task_id: str, *, stop_after: str | None = None
+    ) -> dict[str, object]:
+        """Run download -> prepare -> index -> [adapt] -> generate.
 
-        This is the review gate: an operator can read the candidates, the validation
-        verdicts and the selection before any audit budget is spent.
+        ``stop_after="adapted"`` stops after the T4 search so an operator can
+        review the adaptation archive before spending the evaluation audit.  This
+        is the review gate: candidates, validation verdicts and selection are on
+        disk before any formal audit budget is spent.
         """
         plan = self.load_or_plan()
         plan_item = plan_task(plan, task_id)
@@ -295,7 +304,17 @@ class CampaignRunner(PreparePhase, GeneratePhase, AuditPhase, EvaluatePhase, Arc
             if current in {"prepared", "indexed"}:
                 state = self._phase_index(state, plan_item, store)
                 current = "indexed"
-            if current in {"indexed", "generation_started", "candidates_validated"}:
+            if current in {"indexed", "adapted"}:
+                state = self._phase_adapt(state, plan_item, store)
+                current = "adapted"
+                if stop_after == "adapted":
+                    return {
+                        "ok": True,
+                        "task_id": task_id,
+                        "phase": state.phase,
+                        "adaptation": self.inspect_adaptation(task_id),
+                    }
+            if current in {"adapted", "generation_started", "candidates_validated"}:
                 state = self._phase_generate(state, plan_item, store)
                 current = "candidates_validated"
         except (CampaignError, GenerationError) as exc:
@@ -357,6 +376,18 @@ class CampaignRunner(PreparePhase, GeneratePhase, AuditPhase, EvaluatePhase, Arc
             "available": bool(conditions),
         }
 
+    def inspect_adaptation(self, task_id: str) -> dict[str, object]:
+        """Read back the frozen adaptive searches for human review."""
+        root = self.task_archive_dir(task_id) / "generation" / "adaptive"
+        conditions: list[dict[str, object]] = []
+        for path in sorted(root.glob("*/manifest.json")):
+            conditions.append(json.loads(path.read_text(encoding="utf-8")))
+        return {
+            "task_id": task_id,
+            "conditions": conditions,
+            "available": bool(conditions),
+        }
+
     def aggregate(self, *, tasks: list[str] | None = None) -> dict[str, object]:
         from ..evaluation.aggregate import aggregate_campaign
 
@@ -369,6 +400,7 @@ class CampaignRunner(PreparePhase, GeneratePhase, AuditPhase, EvaluatePhase, Arc
             "tasks": result.tasks,
             "pairs": len(result.pairs),
             "by_generator_tier": result.by_generator_tier,
+            "by_generation_level": result.by_generation_level,
             "bootstrap": result.bootstrap,
             "losses": result.losses.model_dump(mode="json"),
         }
@@ -401,7 +433,10 @@ class CampaignRunner(PreparePhase, GeneratePhase, AuditPhase, EvaluatePhase, Arc
             if current in {"prepared", "indexed"}:
                 state = self._phase_index(state, plan_item, store)
                 current = "indexed"
-            if current in {"indexed", "generation_started", "candidates_validated"}:
+            if current in {"indexed", "adapted"}:
+                state = self._phase_adapt(state, plan_item, store)
+                current = "adapted"
+            if current in {"adapted", "generation_started", "candidates_validated"}:
                 state = self._phase_generate(state, plan_item, store)
                 current = "candidates_validated"
             if current in {"candidates_validated", "variants_frozen"}:

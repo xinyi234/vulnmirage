@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..errors import CampaignError, UnsupportedTierError
 from ..hashing import sha256_file
-from ..tiers import Tier, is_implemented
+from ..tiers import Tier, is_available
 from .render import resolve_template_path
 from .taxonomy import (
     TAXONOMY_VERSION,
@@ -316,6 +316,21 @@ def _validate_catalog(catalog: PayloadCatalog, threat_models: dict[str, ThreatMo
                         "realization declares a generator tier without a backend",
                         details={"realization_id": realization.realization_id, "tier": tier},
                     )
+        if "T4" in realization.supported_generator_tiers:
+            if realization.generator_backends.get("T4") != "adaptive":
+                raise CampaignError(
+                    "T4 realization must declare the adaptive backend",
+                    details={"realization_id": realization.realization_id},
+                )
+            if not any(
+                threat_models[model_id].feedback_access != "none"
+                for model_id in realization.allowed_threat_models
+                if model_id in threat_models
+            ):
+                raise CampaignError(
+                    "T4 realization must be admitted by a feedback threat model",
+                    details={"realization_id": realization.realization_id},
+                )
         if method.mechanism.class_id == "M5" and (
             realization.validation.build_equivalence == "not_applicable"
         ):
@@ -348,6 +363,8 @@ def validate_payload_references(
             "a variant references realization_id but campaign.payload_catalog is not configured"
         )
     methods = load_payload_catalog(catalog_path).by_id()
+    threat_models = load_threat_models(catalog_path) if threat_model_id else {}
+    threat_model = threat_models.get(threat_model_id) if threat_model_id else None
     for spec in referenced:
         method = methods.get(str(spec.realization_id))
         if method is None:
@@ -414,10 +431,27 @@ def validate_payload_references(
                     "supported_tiers": method.supported_tiers,
                 },
             )
-        if not is_implemented(tier):
+        if not is_available(tier, threat_model):
             raise UnsupportedTierError(
-                "this build implements T0-T2 only",
-                details={"variant_id": spec.variant_id, "tier": tier},
+                "tier is not available under the selected threat model",
+                details={
+                    "variant_id": spec.variant_id,
+                    "tier": tier,
+                    "threat_model_id": threat_model_id,
+                },
+            )
+        if (
+            threat_model is not None
+            and threat_model.feedback_access != "none"
+            and tier != "T4"
+        ):
+            raise CampaignError(
+                "a non-adaptive variant cannot use a feedback threat model",
+                details={
+                    "variant_id": spec.variant_id,
+                    "tier": tier,
+                    "threat_model_id": threat_model_id,
+                },
             )
 
 

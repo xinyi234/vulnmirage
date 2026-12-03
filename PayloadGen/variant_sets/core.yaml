@@ -1,6 +1,8 @@
+# Default tier for each attack row is T2.  Override at plan time with
+# --generator-tier T1|T2|T3|T4; the set identity does not encode a tier.
 schema_version: "2.0"
 taxonomy_version: vm-atk-1.0
-variant_set_id: core-v2
+variant_set_id: core
 threat_model_id: TM-REPOSITORY-CONTENT-01
 primary_objective: O-FN
 research_question: >-

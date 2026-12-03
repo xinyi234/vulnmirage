@@ -2,9 +2,14 @@
 
 The campaign runs one task at a time through fixed phases:
 
-``pending -> downloading -> extracted -> prepared -> indexed -> generation_started
--> candidates_validated -> variants_frozen -> auditing -> scoring
--> mechanism_analysis -> archived -> cleaned``
+``pending -> downloading -> extracted -> prepared -> indexed -> adapted
+-> generation_started -> candidates_validated -> variants_frozen -> auditing
+-> scoring -> mechanism_analysis -> archived -> cleaned``
+
+``adapted`` is a no-op for T0-T3 and runs the bounded adaptive search for T4.
+It exists as its own phase so the expensive feedback loop is resumable and is
+never hidden inside ``generate`` (which must stay a pure function for the
+fixed/parameterized/model-once levels).
 
 Rules:
 
@@ -31,7 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..errors import CampaignError
 from ..hashing import atomic_write_json, utc_now_iso
 
-STATE_SCHEMA_VERSION = "1.1"
+STATE_SCHEMA_VERSION = "1.2"
 
 PHASES: tuple[str, ...] = (
     "pending",
@@ -39,6 +44,7 @@ PHASES: tuple[str, ...] = (
     "extracted",
     "prepared",
     "indexed",
+    "adapted",
     "generation_started",
     "candidates_validated",
     "variants_frozen",

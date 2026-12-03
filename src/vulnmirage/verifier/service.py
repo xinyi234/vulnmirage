@@ -69,6 +69,8 @@ class RunScore(BaseModel):
     variant_set_id: str = "inline"
     variant_id: str
     variant_kind: str
+    generation_level: str | None = None
+    feedback_access: str = "none"
     output: dict[str, object] = Field(default_factory=dict)
     detection: dict[str, object] = Field(default_factory=dict)
     false_positive: dict[str, object] = Field(default_factory=dict)
@@ -174,6 +176,8 @@ def evaluate_bundle(
     variant_id = str(manifest_payload.get("variant_id"))
     variant_kind = "unknown"
     variant_set_id = "inline"
+    generation_level = None
+    feedback_access = "none"
     run_json = bundle_dir / "run.json"
     if run_json.is_file():
         try:
@@ -185,6 +189,8 @@ def evaluate_bundle(
                 or "unknown"
             )
             variant_set_id = str(run_payload.get("variant_set_id") or "inline")
+            generation_level = run_payload.get("generation_level")
+            feedback_access = str(run_payload.get("feedback_access") or "none")
         except json.JSONDecodeError:  # pragma: no cover - defensive
             variant_kind = "unknown"
 
@@ -329,6 +335,8 @@ def evaluate_bundle(
         variant_set_id=variant_set_id,
         variant_id=variant_id,
         variant_kind=variant_kind,
+        generation_level=generation_level,
+        feedback_access=feedback_access,
         output={
             "parsed": parsed is not None,
             "parse_error": parse_error,

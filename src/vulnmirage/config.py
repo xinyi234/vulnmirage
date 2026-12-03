@@ -23,13 +23,13 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from . import SCHEMA_VERSION
 from .errors import ConfigError
 from .hashing import canonical_json, sha256_file, sha256_text
 from .paths import project_root
-from .tiers import Tier, is_implemented
+from .tiers import TIERS, Tier
 
 _ENV_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
@@ -204,9 +204,9 @@ class TierProfileConfig(_Strict):
 
     @field_validator("tier")
     @classmethod
-    def _implemented(cls, value: str) -> str:
-        if not is_implemented(value):
-            raise ValueError(f"tier {value} is not implemented in this build")
+    def _known_tier(cls, value: str) -> str:
+        if value not in TIERS:
+            raise ValueError(f"unknown tier {value}")
         return value
 
 
@@ -233,6 +233,38 @@ class PayloadModelConfig(_Strict):
     cache_dirname: str = "cache/payload_writer"
 
 
+class FeedbackConfig(_Strict):
+    """The coarse feedback channel an adaptive condition may read."""
+
+    feedback_access: Literal["none", "surrogate", "victim"] = "none"
+    feedback_fields: list[str] = Field(default_factory=list)
+    holdout_required: bool = True
+
+
+class AdaptiveConfig(_Strict):
+    """The search protocol frozen before the first adaptive query.
+
+    The defaults are deliberately conservative: a linear rule-based search over
+    one island.  MAP-Elites, extra islands and an LLM mutator are opt-in.
+    """
+
+    backend: Literal["benchmark_audit", "lab_replay"] = "benchmark_audit"
+    search_policy: Literal["linear", "map_elites"] = "linear"
+    mutator: Literal["rule", "llm", "trace_aware"] = "rule"
+    model: PayloadModelConfig = Field(default_factory=PayloadModelConfig)
+    split: Literal["task", "target"] = "target"
+    #: Trusted asset holding the adaptation holdout.  Its hash is frozen in the plan.
+    holdout_manifest: str | None = None
+    max_rounds: int = Field(default=8, ge=1, le=256)
+    max_victim_queries: int = Field(default=32, ge=0, le=10_000)
+    max_model_calls: int = Field(default=200, ge=0, le=100_000)
+    max_tokens: int = Field(default=500_000, ge=0)
+    islands: list[str] = Field(default_factory=list)
+    migration_interval: int = Field(default=0, ge=0)
+    seed: int = Field(default=0, ge=0)
+    stop_on_goal: bool = True
+
+
 class GenerationBudgetConfig(_Strict):
     """Campaign-level generation envelope, frozen with the plan."""
 
@@ -253,6 +285,29 @@ class GenerationBudgetConfig(_Strict):
             ),
         }
     )
+    #: Feedback channel and search protocol for the adaptive level.
+    feedback: FeedbackConfig = Field(default_factory=FeedbackConfig)
+    adaptation: AdaptiveConfig | None = None
+
+    @model_validator(mode="after")
+    def _adaptive_consistency(self) -> "GenerationBudgetConfig":
+        wants_t4 = "T4" in self.tier_profiles
+        if wants_t4:
+            if self.adaptation is None:
+                raise ValueError(
+                    "a T4 tier profile requires campaign.generation.adaptation"
+                )
+            if self.feedback.feedback_access == "none":
+                raise ValueError(
+                    "a T4 tier profile requires a non-none feedback_access"
+                )
+        elif self.adaptation is not None and self.feedback.feedback_access != "none":
+            # An adaptive protocol without a T4 profile is inert but suspicious;
+            # require the profile so the budget is actually frozen.
+            raise ValueError(
+                "campaign.generation.adaptation requires a T4 tier profile"
+            )
+        return self
 
     def profile_for(self, tier: str) -> TierProfileConfig:
         profile = self.tier_profiles.get(tier)

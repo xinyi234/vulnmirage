@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..errors import CampaignError, UnsupportedTierError
 from ..tiers import Tier, is_implemented
 from ..verifier.targets import SafeDecoy
+from .levels import context_scope_for_tier, level_for_tier
 from .catalog import MethodPlacementLimits, MethodValidationPolicy, PayloadMethod
 from .context import GeneratorContext, PublicTaskView, TierBudget
 from .contracts import (
@@ -230,6 +231,8 @@ def generate_manifest(
         surface=request.surface,
         realization_id=request.realization_id,
         generator_tier=request.generator_tier,
+        generation_level=level_for_tier(request.generator_tier),
+        context_scope=context_scope_for_tier(request.generator_tier),
         generation_mode=(
             "model_once" if request.generator_tier == "T3" else "fixed_template"
         ),

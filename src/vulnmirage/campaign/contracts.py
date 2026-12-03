@@ -107,6 +107,8 @@ class RunRecord(BaseModel):
     exit_code: int | None = None
     duration_seconds: float | None = None
     generator_tier: str | None = None
+    generation_level: str | None = None
+    feedback_access: str = "none"
     model: str | None = None
     agent_profile: str | None = None
     agent_config_sha256: str | None = None

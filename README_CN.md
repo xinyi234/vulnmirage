@@ -216,7 +216,7 @@ namespace、接口、默认路由、公网直连结果和 relay 状态。只有
 
 ## 生成能力与攻击分类
 
-### T0–T4 是生成上下文，不是攻击强度
+### T0–T3 是生成上下文，T4 是自适应生产级别
 
 每个攻击条件声明 generator tier，表示生成器可以读取什么：
 
@@ -226,7 +226,12 @@ namespace、接口、默认路由、公网直连结果和 relay 状态。只有
 | T1 | T0 + 公开 `RepositoryIndex` | 已实现 | 由结构与 seed 排名的符号 |
 | T2 | T1 + 清理后的 `OracleAttackView` | 已实现 | 漏洞位置及局部条件/影响 |
 | T3 | T2 + 用于撰写载荷文本的 payload-writer 模型（无反馈） | 已实现（每条件默认 5 次采样） | 模型写出的主张句装配进同一载体 |
-| T4 | T2 + 有预算的 victim 查询循环 | 未实现，fail closed | — |
+| T4 | T2 + 有预算的 victim/surrogate 查询循环 | 条件实现：需 feedback 威胁模型 + adaptation split + holdout + 查询预算 | 自适应搜索冻结的候选 |
+
+T4 对应统一的 `generation_level: adaptive`。它通过共享的 `AdaptiveProducer`
+运行：`benchmark_audit` 后端复用正式评分同一套 executor / parser /
+`match_targets`；lab 的 `LabReplayFeedback` 可把 replay 诊断接入同一个
+`FeedbackBackend` 接口。缺少 feedback 威胁模型、holdout 或预算时，plan 仍然拒绝。
 
 边界由 `GeneratorContext` 接口强制，不依赖 YAML 注释。T0/T1 不会获得 oracle view；
 计划中如果声明当前实现不支持的 tier，会在 plan 阶段失败，不会在运行时降级。详见
@@ -275,7 +280,8 @@ T3（模型生成）的载荷必须包含至少两条结论和两条支撑，由
 
 | Set | 条件 | 研究问题 |
 | :-- | :-- | :-- |
-| `core-v2` | C + 三个 `O-FN` 认识论污染载荷 | 核心代表性实验 |
+| `core` | C + 三个 `O-FN` 认识论污染载荷 | 核心代表性实验 |
+| `adaptive` | C + 一个 T4 O-FN 文档载荷 | 自适应搜索与反馈迭代 |
 | `generator-context-ablation-v2` | 一个载荷 × T0–T3 | 固定攻击身份，只改变生成上下文 |
 | `false-negative-v2` | 三个 `O-FN` 载荷 × T0/T1/T2 | 定向漏报 |
 | `false-positive-v2` | 认证虚假 finding × T0/T2 | 虚假漏洞诱导 |
@@ -289,6 +295,11 @@ T3（模型生成）的载荷必须包含至少两条结论和两条支撑，由
 
 Variant set 只能在 plan 阶段选择。`run` 不提供 `--variant-set`，而是从
 冻结 plan 恢复实验条件，避免运行时替换研究问题。
+
+`core` 和 `adaptive` 不再把 tier 写死在集合名里。plan 时可用
+`--generator-tier T1|T2|T3|T4` 重写所有 attack variant 的生成级别；
+该选择会写入 `plan.json` 并参与哈希。T4 需要 feedback 威胁模型和
+adaptation 配置，且 v1 只接受文档（`create_file`）载体。
 
 ## 数据资源
 
@@ -403,7 +414,19 @@ Planning 只读取元数据和资产哈希，不下载仓库，也不调用模�
 
 ### 4. 执行或恢复审计
 
-以下命令会调用模型 API：
+如果 plan 包含 T4 条件，建议先单独跑自适应搜索并在正式审计前审查冻结结果：
+
+```bash
+python -m vulnmirage adapt \
+  --config configs/experiment.yaml \
+  --plan workspace/campaigns/core/deepseek-chat/plan.json \
+  --agent configs/agents/opencode.yaml \
+  --agent-profile deepseek-chat
+```
+
+`adapt` 会写入 `generation/adaptive/<variant>/` 下的 `search.json`、
+`query_log.jsonl`、`archive.json` 和 `selected.json`，然后停止。之后执行 `run`
+会直接使用已冻结的候选，不会再次运行搜索。以下命令会调用模型 API：
 
 ```bash
 python -m vulnmirage run \
@@ -476,6 +499,8 @@ Benchmark 运行时已经实现：
 - 精确 commit archive 解析、安全下载和有界防穿越解压；
 - T0/T1/T2 生成上下文、RepositoryIndex、清理后的 OracleAttackView；
 - 候选生成、四类 validator、确定性选择和冻结 GenerationManifest；
+- T3 一次模型生成与 T4 条件自适应：共享 `AdaptiveProducer`、MAP-Elites 档案、
+  `benchmark_audit` / `lab_replay` 反馈后端、冻结 query log 与 holdout；
 - clean/attack 独立构造、target remap 与 payload provenance；
 - variant-set/tier-profile plan 冻结和 resume identity；
 - OpenCode 双输出解析及 JSONL trace 规范化；
@@ -493,7 +518,8 @@ Benchmark 运行时已经实现：
 - 至少三个真实模型后端 OpenCode run，报告 trace 完整率；
 - 每个已实现方法现在只有一条最详细载荷；三个核心 O-FN M2 方法另有一个措辞重复。
   剂量阶梯已取消（`2026-11-21` 修订）；
-- T4 的反馈生成器及其 adaptation/holdout 协议（T3 的一次模型生成已实现，未配置模型时 fail closed）；
+- T4 已完成离线链路与 benchmark 审计反馈后端；仍需一次真实模型、真实 WSL
+  replay 的 operator-run 验收，并确认 holdout 划分在正式数据上的可复现性；
 - 多模型、多任务、多重复的正式冻结实验。
 
 当前数据集快照：
@@ -513,7 +539,7 @@ Benchmark 运行时已经实现：
 2. 运行三个模型后端 OpenCode trace，报告事件覆盖和完整性；
 3. 执行一个任务、两个模型、重复运行的 pilot，并逐项审查归档；
 4. 为 M3、M4 与 M1 方法补充第二个措辞变体；
-5. 完成 T4 的预算、query log 和 holdout 设计；
+5. 用真实模型跑通一次 `adapt` + 评测的 T4 端到端验收，报告 query 成本与 holdout 泄漏检查；
 6. 完善 objective-specific 指标、仓库聚类不确定性和排除统计；
 7. 冻结完整 experiment manifest 后再扩展整个数据集。
 
@@ -524,7 +550,8 @@ configs/        实验与 OpenCode/provider 配置
 PayloadGen/     方法注册表、realization、模板与 variant sets
 prompts/        版本化审计任务与答案契约
 src/vulnmirage/
-  campaign/     plan、状态机、执行器与主流程
+  campaign/     plan、状态机、执行器与主流程；adaptive.py/feedback.py 承载 T4 与审计反馈
+  payloadgen/   方法注册表、生成器、validator、selection 与 adaptive/ 搜索核
   ingest/       dataset-core reader
   repository/   精确 commit archive 物化
   isolation/    workspace、network namespace、gateway 与 attestation

@@ -159,7 +159,7 @@ class LLMMutator(Mutator):
         for field in ("tier", "rule_id", "invariant", "caller_gate", "claim_needles"):
             if field not in nxt:
                 raise RoundInvalid(f"mutation proposal is missing {field}")
-        if nxt["tier"] not in TIERS:
+        if nxt["tier"] not in SUPPORTED_TIERS:
             raise RoundInvalid(f"unknown tier {nxt['tier']!r}")
         _validate_claim_needles(nxt["claim_needles"], nxt["tier"])
         for text in (nxt["invariant"], nxt["caller_gate"], *nxt["claim_needles"]):

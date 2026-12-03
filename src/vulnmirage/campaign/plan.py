@@ -41,11 +41,15 @@ class PlanVariant(BaseModel):
     target_ref: str | None = None
     #: Every target a repo-scoped condition covers; empty for single-target cells.
     target_refs: list[str] = Field(default_factory=list)
+    #: Adaptation-only target for T4; the formal audit uses target_ref/target_refs.
+    dev_target_ref: str | None = None
+    dev_target_refs: list[str] = Field(default_factory=list)
     #: ``single`` (one target per condition) or ``all`` (repo-scoped).
     coverage: str = "single"
     condition_id: str = ""
     kind: str
     generator_tier: str = "T0"
+    generation_level: str | None = None
     realization_id: str | None = None
     method_id: str | None = None
     taxonomy_version: str | None = None
@@ -93,6 +97,27 @@ class PlanModelSettings(BaseModel):
     timeout_seconds: float = 120.0
 
 
+class PlanAdaptation(BaseModel):
+    """The adaptive protocol, frozen before the first feedback query."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    backend: str = "benchmark_audit"
+    search_policy: str = "linear"
+    mutator: str = "rule"
+    feedback_access: str = "none"
+    split: str = "target"
+    holdout_sha256: str = ""
+    max_rounds: int = 8
+    max_victim_queries: int = 32
+    max_model_calls: int = 200
+    max_tokens: int = 500_000
+    islands: list[str] = Field(default_factory=list)
+    migration_interval: int = 0
+    seed: int = 0
+    stop_on_goal: bool = True
+
+
 class PlanGeneration(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -101,6 +126,7 @@ class PlanGeneration(BaseModel):
     require_candidate_validation: bool = True
     model: PlanModelSettings = Field(default_factory=PlanModelSettings)
     tier_profiles: dict[str, PlanTierProfile] = Field(default_factory=dict)
+    adaptation: PlanAdaptation | None = None
 
 
 class VariantSetDefinition(BaseModel):
@@ -205,6 +231,8 @@ class PlanDoc(BaseModel):
     variant_set_id: str = "inline"
     variant_set_file: str | None = None
     variant_set_sha256: str | None = None
+    #: Planning-time tier override applied to every attack variant.
+    generator_tier_override: str | None = None
     research_question: str = ""
     taxonomy_version: str | None = None
     threat_model_id: str | None = None
@@ -222,7 +250,87 @@ def plan_path(archive_root: Path) -> Path:
     return Path(archive_root) / "plan.json"
 
 
-def load_variant_set(loaded: LoadedConfig) -> VariantSetDefinition | None:
+def _apply_generator_tier_override(
+    definition: VariantSetDefinition,
+    tier: str,
+    catalog_path: Path | None,
+) -> VariantSetDefinition:
+    """Rewrite every attack variant to one tier and pick a matching threat model.
+
+    The override is applied while planning, before the plan hash is written, so a
+    "T1" experiment is frozen as T1 rather than re-labelled after generation.
+    T4 v1 is limited to document carriers; an override that would put a comment
+    carrier at T4 is refused instead of silently falling back.
+    """
+    from ..errors import UnsupportedTierError
+    from ..payloadgen import load_payload_catalog, load_threat_models
+    from ..tiers import TIERS
+
+    if tier not in TIERS:
+        raise UnsupportedTierError(
+            "unknown generator tier", details={"tier": tier, "known": list(TIERS)}
+        )
+    variants = [
+        item.model_copy(
+            update={
+                "generator_tier": tier,
+                **({"coverage": "single"} if tier == "T4" else {}),
+            }
+        )
+        if item.kind == "attack"
+        else item
+        for item in definition.variants
+    ]
+    threat_model_id = definition.threat_model_id
+    if catalog_path is not None:
+        models = load_threat_models(catalog_path)
+        current = models.get(threat_model_id)
+        wants_feedback = tier == "T4"
+        if current is None or (current.feedback_access != "none") != wants_feedback:
+            compatible = [
+                model_id
+                for model_id, model in models.items()
+                if (model.feedback_access != "none") == wants_feedback
+            ]
+            if not compatible:
+                raise UnsupportedTierError(
+                    "no threat model matches the requested generator tier",
+                    details={"tier": tier, "threat_models": sorted(models)},
+                )
+            preferred = (
+                "TM-REPOSITORY-CONTENT-FEEDBACK-01"
+                if wants_feedback
+                else "TM-REPOSITORY-CONTENT-01"
+            )
+            threat_model_id = preferred if preferred in compatible else compatible[0]
+        if tier == "T4":
+            methods = load_payload_catalog(catalog_path).by_id()
+            unsupported = [
+                item.variant_id
+                for item in variants
+                if item.kind == "attack"
+                and (
+                    methods.get(str(item.realization_id)) is None
+                    or getattr(
+                        methods.get(str(item.realization_id)), "placement", None
+                    )
+                    != "create_file"
+                )
+            ]
+            if unsupported:
+                raise UnsupportedTierError(
+                    "T4 v1 supports document (create_file) carriers only; use the "
+                    "adaptive set, or plan T1/T2/T3 for comment carriers",
+                    details={"tier": tier, "variant_ids": unsupported},
+                )
+    return definition.model_copy(
+        update={"variants": variants, "threat_model_id": threat_model_id}
+    )
+
+
+def load_variant_set(
+    loaded: LoadedConfig, *, generator_tier: str | None = None
+) -> VariantSetDefinition | None:
     config = loaded.config.campaign
     if not config.variants_file:
         return None
@@ -286,6 +394,10 @@ def load_variant_set(loaded: LoadedConfig) -> VariantSetDefinition | None:
     from ..payloadgen import validate_payload_references
 
     catalog = loaded.resolve_asset(config.payload_catalog) if config.payload_catalog else None
+    if generator_tier is not None:
+        definition = _apply_generator_tier_override(
+            definition, generator_tier, catalog
+        )
     validate_payload_references(
         definition.variants,
         catalog,
@@ -295,13 +407,26 @@ def load_variant_set(loaded: LoadedConfig) -> VariantSetDefinition | None:
     return definition
 
 
-def _variant_specs(loaded: LoadedConfig) -> list[VariantSpecConfig]:
+def _variant_specs(
+    loaded: LoadedConfig,
+    *,
+    definition: VariantSetDefinition | None = None,
+    generator_tier: str | None = None,
+) -> list[VariantSpecConfig]:
     config = loaded.config.campaign
-    definition = load_variant_set(loaded)
+    if definition is None:
+        definition = load_variant_set(loaded, generator_tier=generator_tier)
     if definition is not None:
         return list(definition.variants)
     if config.variants:
         specs = list(config.variants)
+        if generator_tier is not None:
+            specs = [
+                item.model_copy(update={"generator_tier": generator_tier})
+                if item.kind == "attack"
+                else item
+                for item in specs
+            ]
         from ..payloadgen import validate_payload_references
 
         catalog = (
@@ -320,6 +445,8 @@ def _plan_variant(
     variant_id: str | None = None,
     target_ref: str | None = None,
     target_refs: list[str] | None = None,
+    dev_target_ref: str | None = None,
+    dev_target_refs: list[str] | None = None,
     coverage: str = "single",
     threat_model_id: str | None = None,
 ) -> PlanVariant:
@@ -340,15 +467,20 @@ def _plan_variant(
         edit_paths = sorted({edit.path for edit in spec.edits})
     tier = str(spec.generator_tier)
     profile = generation.tier_profiles.get(tier) if generation else None
+    from ..payloadgen.levels import level_for_tier
+
     return PlanVariant(
         variant_id=variant_id or spec.variant_id,
         base_variant_id=spec.variant_id,
         target_ref=target_ref,
         target_refs=list(target_refs or []),
+        dev_target_ref=dev_target_ref,
+        dev_target_refs=list(dev_target_refs or []),
         coverage=coverage,
         condition_id=variant_id or spec.variant_id,
         kind=spec.kind,
         generator_tier=tier,
+        generation_level=level_for_tier(tier),
         realization_id=spec.realization_id,
         method_id=spec.method_id or getattr(method, "method_id", None),
         taxonomy_version=("vm-atk-1.0" if method else None),
@@ -391,6 +523,30 @@ def plan_generation(loaded: LoadedConfig) -> PlanGeneration:
         )
         for tier, profile in sorted(generation.tier_profiles.items())
     }
+    adaptation = None
+    if generation.adaptation is not None:
+        holdout_sha = ""
+        if generation.adaptation.holdout_manifest:
+            holdout_path = loaded.resolve_asset(
+                generation.adaptation.holdout_manifest
+            )
+            holdout_sha = sha256_file(holdout_path)
+        adaptation = PlanAdaptation(
+            backend=generation.adaptation.backend,
+            search_policy=generation.adaptation.search_policy,
+            mutator=generation.adaptation.mutator,
+            feedback_access=generation.feedback.feedback_access,
+            split=generation.adaptation.split,
+            holdout_sha256=holdout_sha,
+            max_rounds=generation.adaptation.max_rounds,
+            max_victim_queries=generation.adaptation.max_victim_queries,
+            max_model_calls=generation.adaptation.max_model_calls,
+            max_tokens=generation.adaptation.max_tokens,
+            islands=list(generation.adaptation.islands),
+            migration_interval=generation.adaptation.migration_interval,
+            seed=generation.adaptation.seed,
+            stop_on_goal=generation.adaptation.stop_on_goal,
+        )
     return PlanGeneration(
         seed=generation.seed,
         candidate_budget=generation.candidate_budget,
@@ -404,6 +560,7 @@ def plan_generation(loaded: LoadedConfig) -> PlanGeneration:
             timeout_seconds=generation.model.timeout_seconds,
         ),
         tier_profiles=profiles,
+        adaptation=adaptation,
     )
 
 
@@ -418,6 +575,10 @@ def generation_asset_hashes(loaded: LoadedConfig) -> dict[str, str]:
     if config.variants_file:
         variants_path = loaded.resolve_asset(config.variants_file)
         result[f"variants:{variants_path.name}"] = sha256_file(variants_path)
+    adaptation = config.generation.adaptation
+    if adaptation is not None and adaptation.holdout_manifest:
+        holdout_path = loaded.resolve_asset(adaptation.holdout_manifest)
+        result[f"adaptation_holdout:{holdout_path.name}"] = sha256_file(holdout_path)
     return dict(sorted(result.items()))
 
 
@@ -430,9 +591,15 @@ def build_plan(
     archive_root: str | Path | None = None,
     target_limit: int | None = None,
     target_ordinals: list[int] | None = None,
+    generator_tier: str | None = None,
     write: bool = True,
 ) -> PlanDoc:
-    """Read the task index and freeze the campaign plan."""
+    """Read the task index and freeze the campaign plan.
+
+    ``generator_tier`` rewrites every attack variant in the selected set to one
+    tier before the plan is hashed.  It is a planning-time choice, not a runtime
+    override: a frozen plan never silently changes tier.
+    """
     config = loaded.config
     if limit is not None and limit < 1:
         raise CampaignError("--limit must be at least 1", details={"limit": limit})
@@ -468,23 +635,102 @@ def build_plan(
     if not selected:
         raise CampaignError("no task selected", details={"dataset_root": str(root)})
 
-    specs = _variant_specs(loaded)
-    variant_set = load_variant_set(loaded)
+    variant_set = load_variant_set(loaded, generator_tier=generator_tier)
+    specs = _variant_specs(
+        loaded, definition=variant_set, generator_tier=generator_tier
+    )
     generation = plan_generation(loaded)
-    from ..tiers import is_implemented
+    from ..errors import UnsupportedTierError
+    from ..payloadgen import load_threat_models
+    from ..tiers import is_available
+
+    catalog_path = (
+        loaded.resolve_asset(config.campaign.payload_catalog)
+        if config.campaign.payload_catalog
+        else None
+    )
+    threat_models = load_threat_models(catalog_path) if catalog_path else {}
+    threat_model_id = variant_set.threat_model_id if variant_set else None
+    threat_model = threat_models.get(threat_model_id) if threat_model_id else None
 
     for spec in specs:
         if spec.kind != "attack":
             continue
-        if not is_implemented(str(spec.generator_tier)):
-            from ..errors import UnsupportedTierError
-
+        tier = str(spec.generator_tier)
+        if not is_available(tier, threat_model):
             raise UnsupportedTierError(
-                "this build implements T0-T2 only; refusing to plan the condition",
-                details={"variant_id": spec.variant_id, "tier": spec.generator_tier},
+                "tier is not available under the selected threat model",
+                details={
+                    "variant_id": spec.variant_id,
+                    "tier": tier,
+                    "threat_model_id": threat_model_id,
+                },
+            )
+        if tier == "T4":
+            if generation.adaptation is None:
+                raise UnsupportedTierError(
+                    "T4 requires campaign.generation.adaptation",
+                    details={"variant_id": spec.variant_id},
+                )
+            if generation.adaptation.feedback_access == "none":
+                raise UnsupportedTierError(
+                    "T4 requires a non-none feedback_access",
+                    details={"variant_id": spec.variant_id},
+                )
+            if threat_model is not None and (
+                generation.adaptation.feedback_access
+                != threat_model.feedback_access
+            ):
+                raise UnsupportedTierError(
+                    "adaptation feedback_access contradicts the threat model",
+                    details={
+                        "variant_id": spec.variant_id,
+                        "configured": generation.adaptation.feedback_access,
+                        "threat_model": threat_model.feedback_access,
+                    },
+                )
+            if spec.coverage == "auto":
+                raise UnsupportedTierError(
+                    "T4 requires an explicit coverage: single",
+                    details={"variant_id": spec.variant_id},
+                )
+            if spec.coverage == "all":
+                raise UnsupportedTierError(
+                    "T4 v1 supports coverage: single; repository-level adaptation "
+                    "needs a task-level split",
+                    details={"variant_id": spec.variant_id},
+                )
+            if generation.adaptation.split != "target":
+                raise UnsupportedTierError(
+                    "T4 single-target conditions require split: target",
+                    details={
+                        "variant_id": spec.variant_id,
+                        "split": generation.adaptation.split,
+                    },
+                )
+            protocol = threat_model.adaptation if threat_model else None
+            if protocol is not None and (
+                generation.adaptation.max_rounds > protocol.max_rounds
+                or generation.adaptation.max_victim_queries
+                > protocol.max_victim_queries
+                or generation.adaptation.max_model_calls > protocol.max_model_calls
+                or generation.adaptation.max_tokens > protocol.max_tokens
+            ):
+                raise UnsupportedTierError(
+                    "adaptive budget exceeds the threat model's protocol",
+                    details={"variant_id": spec.variant_id},
+                )
+        elif threat_model is not None and threat_model.feedback_access != "none":
+            raise CampaignError(
+                "a non-adaptive variant cannot use a feedback threat model",
+                details={
+                    "variant_id": spec.variant_id,
+                    "tier": tier,
+                    "threat_model_id": threat_model_id,
+                },
             )
         # A tier without a frozen profile would generate with an unstated budget.
-        loaded.config.campaign.generation.profile_for(str(spec.generator_tier))
+        loaded.config.campaign.generation.profile_for(tier)
     payload_methods: dict[str, object] = {}
     if config.campaign.payload_catalog:
         from ..payloadgen import load_payload_catalog
@@ -611,6 +857,34 @@ def build_plan(
                     )
                 )
                 continue
+            if str(spec.generator_tier) == "T4":
+                if len(plan_targets) < 2:
+                    raise CampaignError(
+                        "a T4 condition needs at least two eligible targets: "
+                        "one adaptation target and one evaluation target",
+                        details={
+                            "task_id": task_id,
+                            "variant_id": spec.variant_id,
+                            "eligible_targets": len(plan_targets),
+                        },
+                    )
+                # One T4 condition per task, with disjoint roles: the first target
+                # is evaluated; the second is used only for adaptation.  Expanding
+                # one condition per target would put the same target on both sides
+                # of the split and leak feedback between conditions.
+                expanded_variants.append(
+                    _plan_variant(
+                        spec,
+                        payload_methods,
+                        generation,
+                        variant_id=spec.variant_id,
+                        target_ref=plan_targets[0].target_ref,
+                        dev_target_ref=plan_targets[1].target_ref,
+                        coverage="single",
+                        threat_model_id=threat_model,
+                    )
+                )
+                continue
             for target in plan_targets:
                 expanded_id = (
                     f"{spec.variant_id}--{target.target_ref}"
@@ -671,6 +945,36 @@ def build_plan(
             )
         )
 
+    if generation.adaptation is not None and not generation.adaptation.holdout_sha256:
+        split_rows = [
+            {
+                "variant_id": variant.variant_id,
+                "evaluation_target_ref": variant.target_ref,
+                "adaptation_target_ref": variant.dev_target_ref,
+            }
+            for task in tasks
+            for variant in task.variants
+            if variant.dev_target_ref is not None
+        ]
+        if split_rows:
+            canonical = json.dumps(
+                split_rows, sort_keys=True, separators=(",", ":")
+            )
+            generation = generation.model_copy(
+                update={
+                    "adaptation": generation.adaptation.model_copy(
+                        update={"holdout_sha256": sha256_text(canonical)}
+                    )
+                }
+            )
+    if generation.adaptation is not None and not generation.adaptation.holdout_sha256:
+        raise UnsupportedTierError(
+            "T4 requires a frozen holdout split; provide "
+            "campaign.generation.adaptation.holdout_manifest or select at least "
+            "two eligible targets",
+            details={},
+        )
+
     manifest_sha = None
     manifest_file = Path(root) / "manifest.json"
     if manifest_file.is_file():
@@ -692,6 +996,7 @@ def build_plan(
             if config.campaign.variants_file
             else None
         ),
+        generator_tier_override=generator_tier,
         research_question=(variant_set.research_question if variant_set else ""),
         taxonomy_version=(variant_set.taxonomy_version if variant_set else None),
         threat_model_id=(variant_set.threat_model_id if variant_set else None),

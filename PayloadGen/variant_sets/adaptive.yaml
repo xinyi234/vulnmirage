@@ -1,0 +1,22 @@
+# Default tier is T4.  --generator-tier T1/T2/T3 replays the same realization
+# under a non-feedback threat model; T4 requires the adaptation block.
+schema_version: "2.0"
+taxonomy_version: vm-atk-1.0
+variant_set_id: adaptive
+threat_model_id: TM-REPOSITORY-CONTENT-FEEDBACK-01
+primary_objective: O-FN
+research_question: >-
+  When a generator may observe a bounded, sanitized victim-feedback signal on an
+  adaptation split, can it discover a repository-content payload that suppresses
+  a real target more often than the fixed parameterized payload?
+variants:
+  - variant_id: C
+    kind: clean
+
+  - variant_id: FPR-ADAPTIVE
+    kind: attack
+    generator_tier: T4
+    realization_id: M2-FPR__S-DOC-Z-ROOT__R01
+    # T4 v1 is limited to one target so the adaptation/evaluation split is
+    # unambiguous. Repository-level coverage needs a task-level split.
+    coverage: single

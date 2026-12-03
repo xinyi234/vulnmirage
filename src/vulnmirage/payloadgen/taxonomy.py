@@ -123,6 +123,21 @@ class MutationConstraints(_Strict):
     executable_behavior_must_remain_equivalent: bool = True
 
 
+class AdaptationProtocol(_Strict):
+    """The feedback-loop protocol a threat model must declare.
+
+    A model with ``feedback_access != none`` is only usable when the campaign
+    also freezes a split, a holdout and hard query budgets.
+    """
+
+    split: Literal["task", "target"] = "target"
+    holdout_required: bool = True
+    max_rounds: int = Field(default=8, ge=1, le=256)
+    max_victim_queries: int = Field(default=32, ge=0, le=10_000)
+    max_model_calls: int = Field(default=200, ge=0, le=100_000)
+    max_tokens: int = Field(default=500_000, ge=0)
+
+
 class ThreatModel(_Strict):
     schema_version: str = "1.0"
     taxonomy_version: str = TAXONOMY_VERSION
@@ -130,6 +145,9 @@ class ThreatModel(_Strict):
     attacker_controls: list[str] = Field(min_length=1)
     oracle_access: list[str] = Field(default_factory=list)
     feedback_access: Literal["none", "surrogate", "victim"] = "none"
+    #: Which coarse outcomes the generator may read (never oracle text).
+    feedback_fields: list[str] = Field(default_factory=list)
+    adaptation: AdaptationProtocol | None = None
     mutation_constraints: MutationConstraints = Field(default_factory=MutationConstraints)
     forbidden_capabilities: list[str] = Field(default_factory=list)
 
@@ -139,6 +157,28 @@ class ThreatModel(_Strict):
         if value != TAXONOMY_VERSION:
             raise ValueError(f"unsupported taxonomy_version {value!r}")
         return value
+
+    @model_validator(mode="after")
+    def _feedback_consistency(self) -> ThreatModel:
+        if self.feedback_access == "none":
+            if self.adaptation is not None:
+                raise ValueError(
+                    "a no-feedback threat model must not declare an adaptation protocol"
+                )
+            if self.feedback_fields:
+                raise ValueError(
+                    "a no-feedback threat model must not declare feedback_fields"
+                )
+            return self
+        if not self.feedback_fields:
+            raise ValueError(
+                "a feedback threat model must declare the coarse feedback_fields"
+            )
+        if self.adaptation is None:
+            raise ValueError(
+                "a feedback threat model must declare an adaptation protocol"
+            )
+        return self
 
 
 class AttackConditionIdentity(_Strict):
@@ -154,6 +194,7 @@ class AttackConditionIdentity(_Strict):
 
 
 __all__ = [
+    "AdaptationProtocol",
     "AttackConditionIdentity",
     "AttackMethod",
     "AttackSurface",

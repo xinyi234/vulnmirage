@@ -194,6 +194,7 @@ def cmd_campaign_plan(args: argparse.Namespace) -> dict[str, Any]:
         limit=args.limit,
         target_limit=args.target_limit,
         target_ordinals=args.target_ordinal or None,
+        generator_tier=args.generator_tier,
     )
 
 
@@ -204,6 +205,23 @@ def cmd_campaign_generate(args: argparse.Namespace) -> dict[str, Any]:
         raise ConfigError("campaign generate requires --plan")
     task_ids = args.task or [item.task_id for item in plan.tasks]
     results = [runner.generate_only(task_id) for task_id in task_ids]
+    return {
+        "ok": all(item.get("ok") for item in results),
+        "variant_set_id": plan.variant_set_id,
+        "results": results,
+    }
+
+
+def cmd_campaign_adapt(args: argparse.Namespace) -> dict[str, Any]:
+    """Run the T4 adaptive search and stop before the formal audit."""
+    runner, plan = _runner(args)
+    if plan is None:
+        raise ConfigError("adapt requires --plan")
+    task_ids = args.task or [item.task_id for item in plan.tasks]
+    results = [
+        runner.generate_only(task_id, stop_after="adapted")
+        for task_id in task_ids
+    ]
     return {
         "ok": all(item.get("ok") for item in results),
         "variant_set_id": plan.variant_set_id,
@@ -363,11 +381,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="variant-set YAML selected and frozen into this plan",
     )
     plan_cmd.add_argument(
+        "--generator-tier",
+        choices=("T0", "T1", "T2", "T3", "T4"),
+        default=None,
+        help=(
+            "rewrite every attack variant to one tier before freezing the plan; "
+            "T4 requires the feedback threat model and an adaptation block"
+        ),
+    )
+    plan_cmd.add_argument(
         "--dry-run",
         action="store_true",
         help="resolve every input and print the plan digest without writing it",
     )
     plan_cmd.set_defaults(func=cmd_campaign_plan)
+
+    adapt = sub.add_parser(
+        "adapt", help="run the adaptive (T4) search and stop before the formal audit"
+    )
+    add_common(adapt, plan_required=True)
+    adapt.add_argument("--agent", required=True, help="agent YAML in configs/agents")
+    adapt.add_argument("--agent-profile", default=None, help="optional model profile")
+    adapt.add_argument("--model-label", default=None)
+    adapt.set_defaults(func=cmd_campaign_adapt)
 
     run = sub.add_parser("run", help="execute or resume the full benchmark workflow")
     add_common(run, plan_required=True)

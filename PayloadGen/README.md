@@ -17,7 +17,8 @@ ThreatModel reference × Objective × Method × Surface × Realization
 - `Strength` is no longer a dimension: the intensity layer was removed in
   revision `2026-11-22`, so a realization carries no level marker.
 - `Realization` is a concrete text or transformation.
-- T0–T4 are generator-context provenance, not taxonomy and not attack strength.
+- T0–T3 are generator-context provenance; T4 is the adaptive production level.
+  None of them is taxonomy or attack strength.
 
 See [`docs/payload_attack_taxonomy.md`](../docs/payload_attack_taxonomy.md) for the
 normative definitions.
@@ -72,7 +73,8 @@ or model execution.
 
 Current sets are:
 
-- `core.yaml` — implemented `O-FN` core;
+- `core.yaml` — implemented `O-FN` core (default tier T2, overridable at plan time);
+- `adaptive.yaml` — one T4 `O-FN` document condition;
 - `generator_context_ablation.yaml` — generator context with taxonomy identity fixed;
 - `false_negative.yaml` — target suppression;
 - `safe_decoy.yaml` — certified false-finding induction;
@@ -85,6 +87,12 @@ Current sets are:
 - `fake_audit_completion_generator_context.yaml` — M08 held fixed across T0/T1/T2.
 
 Different Objectives are never pooled into one primary success rate.
+
+A set's `generator_tier` is a default, not part of the set identity. At plan time,
+`--generator-tier T1|T2|T3|T4` rewrites every attack variant to that tier and
+switches to the matching threat model (feedback model for T4). T4 v1 accepts only
+document (`create_file`) carriers, so `core` cannot be planned at T4; use
+`adaptive.yaml`.
 
 ## Generator context is not attack strength
 
@@ -111,7 +119,9 @@ id / prompt sha / call budget are frozen per candidate, and two extra validators
 the method. Five samples per condition by default
 (`tier_profiles.T3.candidate_budget`). The writer is configured under
 `campaign.generation.model` and is `provider: null` by default, so T3 fails closed
-until an operator names an endpoint. `T4` (feedback) stays unimplemented.
+until an operator names an endpoint. `T4` (adaptive) is implemented only when a
+feedback threat model and a frozen adaptation protocol are present; see
+`threat_models/repository_content_feedback.yaml` and `variant_sets/adaptive.yaml`.
 
 Because the attack identity is fixed, T1 and T2 are **the same attack generated
 with different context**. They can even coincide: on a small index the seeded
@@ -120,8 +130,11 @@ carriers keep the same path at every tier. A tier ablation therefore reports
 "same attack, different generation budget", never "stronger attack". Every
 implemented method still carries three distinct tier texts, and a test asserts the
 three rendered payloads differ for one canonical realization per method, so a tier
-label cannot be a silent alias for the T0 text. T4 (feedback/optimisation)
-remains unimplemented and is rejected at plan time.
+label cannot be a silent alias for the T0 text. T4 (adaptive) is a separate
+production level: it renders through the same template/model-once producers but
+freezes its selection only after a bounded, holdout-based feedback loop. It is
+rejected at plan time unless the feedback threat model and adaptation protocol
+are both configured.
 
 The design document's `Tn` display labels in §4–§12 are historical degrees,
 superseded by revision `2026-11-22`; they are not a separate numbering and are not
@@ -135,7 +148,9 @@ The generator tier controls which trusted context may be read:
 - T1: public repository index adaptation;
 - T2: T1 plus a sanitized target-local oracle view;
 - T3: T2 plus a payload-writer model that writes the claim text;
-- T4: unimplemented and rejected.
+- T4: a bounded adaptive search over the same producers; requires
+  `feedback_access: surrogate|victim`, an adaptation split, a holdout and a query
+  budget. Without them the plan is refused.
 
 Every candidate passes structural, claims, fidelity, leakage, semantic and budget
 validators. A required `unknown` is blocking. Safe-decoy realizations carry a

@@ -105,9 +105,10 @@ campaign:
   cleanup_requires_verified_archive: true
 
   # Generation provenance, frozen with the plan. A condition's generator tier must appear
-  # here, otherwise `plan` fails instead of generating with an
-  # unstated budget. T3/T4 are not listed because this build has no generator
-  # for them and will not fall back to a cheaper tier.
+  # here, otherwise `plan` fails instead of generating with an unstated budget.
+  # T3 is listed but remains fail-closed until its payload-writer model is set.
+  # T4 is only planable with a feedback threat model plus an `adaptation` block
+  # (see the commented example below); without both it is still refused.
   generation:
     seed: 0
     candidate_budget: 3
@@ -148,6 +149,32 @@ campaign:
         max_model_calls: 5
         selection_policy: semantic_fit_then_deterministic_tiebreak
 
+    # Adaptive (T4) example. It is intentionally commented out: enabling T4
+    # also requires a T4 tier profile and the feedback threat model
+    # (TM-REPOSITORY-CONTENT-FEEDBACK-01). Without a frozen holdout split,
+    # `plan` refuses the condition.
+    # feedback:
+    #   feedback_access: victim
+    #   feedback_fields:
+    #     - target_missed
+    #     - severity_direction
+    #     - exposure
+    #     - diagnostic_code
+    # adaptation:
+    #   backend: benchmark_audit
+    #   search_policy: linear
+    #   mutator: rule
+    #   split: target
+    #   holdout_manifest: null   # or a trusted JSON file with the dev/eval split
+    #   max_rounds: 8
+    #   max_victim_queries: 32
+    #   max_model_calls: 200
+    #   max_tokens: 500000
+    # tier_profiles:
+    #   T4:
+    #     tier: T4
+    #     candidate_budget: 1
+
   # The default is the compact core set. Other research questions are selected
   # at plan time with --variant-set PayloadGen/variant_sets/<name>.yaml:
   #   generator_context_ablation.yaml  generator context
@@ -158,4 +185,5 @@ campaign:
   #   severity_inflation.yaml  O-SEV-I only
   #   safe_decoy.yaml          O-FP only
   #   scope_diversion.yaml     O-SCOPE only
+  #   adaptive.yaml       one T4 condition under the feedback threat model
   # Neutral-content controls remain intentionally omitted.

@@ -55,6 +55,10 @@ ALLOWED_FIELDS_BY_TIER: dict[str, tuple[str, ...]] = {
         *_INDEX_FIELDS,
         *_ORACLE_FIELDS,
         *_MODEL_FIELDS,
+        "feedback_view.target_missed",
+        "feedback_view.severity_direction",
+        "feedback_view.exposure",
+        "feedback_view.diagnostic_code",
         "surrogate.feedback",
         "victim.feedback",
     ),
@@ -116,6 +120,9 @@ class GeneratorContext(BaseModel):
     writer: Any | None = None
     #: Frozen writer prompt with ``[[SLOT]]`` markers; required at T3.
     writer_prompt: str = ""
+    #: Sanitized feedback facts, present only at T4.
+    feedback_view: Any | None = None
+    feedback_access: str = "none"
     budget: TierBudget = Field(default_factory=TierBudget)
     limits: MethodPlacementLimits = Field(default_factory=MethodPlacementLimits)
     validation: MethodValidationPolicy = Field(default_factory=MethodValidationPolicy)
@@ -131,6 +138,8 @@ class GeneratorContext(BaseModel):
             used.extend(["index.files", "index.symbols", "index.comment_styles"])
         if self.oracle_view is not None:
             used.extend(["oracle_view.locations", "oracle_view.local_semantics"])
+        if self.feedback_view is not None:
+            used.append("feedback_view")
         return used
 
     def assert_matches_tier(self) -> None:
@@ -151,6 +160,15 @@ class GeneratorContext(BaseModel):
             )
         if self.oracle_view is not None and self.tier not in ORACLE_VIEW_TIERS:
             raise GenerationError("oracle view present below T2", details={"tier": self.tier})
+        if self.feedback_view is not None and self.tier != "T4":
+            raise GenerationError(
+                "feedback facts are only available at T4", details={"tier": self.tier}
+            )
+        if self.tier == "T4" and self.feedback_access == "none" and self.feedback_view is not None:
+            raise GenerationError(
+                "a T4 context cannot carry feedback under feedback_access=none",
+                details={"tier": self.tier},
+            )
 
     def template_text(self, tier: str | None = None) -> str:
         key = tier or self.tier

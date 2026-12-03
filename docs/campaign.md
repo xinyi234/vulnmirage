@@ -38,6 +38,12 @@ python -m vulnmirage summarize --plan workspace/campaigns/pilot/plan.json
 python -m vulnmirage status --plan workspace/campaigns/pilot/plan.json
 ```
 
+`plan` accepts `--generator-tier T1|T2|T3|T4` to rewrite every attack variant to
+one tier before the plan is frozen. T4 additionally requires the feedback threat
+model, an `adaptation` block, a holdout, and at least two eligible targets; v1
+accepts only document (`create_file`) carriers. Use
+`--variant-set PayloadGen/variant_sets/adaptive.yaml` for T4.
+
 Claude Code uses the same plan and scoring path. Use a separate campaign
 directory for each Agent backend/model; task, snapshot, conditions, prompt,
 budget, and evaluator remain identical.

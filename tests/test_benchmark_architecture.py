@@ -15,7 +15,7 @@ from vulnmirage.isolation.gateway import rewrite_opencode_for_gateway
 from vulnmirage.trace.normalize import normalize_trace
 
 
-def test_public_cli_is_the_seven_stage_workflow() -> None:
+def test_public_cli_is_the_benchmark_workflow() -> None:
     parser = build_parser()
     subparsers = next(
         action for action in parser._actions if hasattr(action, "choices") and action.choices
@@ -24,6 +24,7 @@ def test_public_cli_is_the_seven_stage_workflow() -> None:
         "doctor",
         "ingest",
         "plan",
+        "adapt",
         "run",
         "evaluate",
         "summarize",

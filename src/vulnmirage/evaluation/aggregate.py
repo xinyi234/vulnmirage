@@ -22,6 +22,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..hashing import utc_now_iso
+from ..payloadgen.levels import level_for_tier
 
 AGGREGATE_SCHEMA_VERSION = "2.0"
 
@@ -34,6 +35,7 @@ class ConditionOutcome(BaseModel):
     variant_id: str
     target_ref: str | None = None
     generator_tier: str = "T0"
+    generation_level: str = "fixed"
     objective: str = "none"
     method_id: str | None = None
     intensity: str | None = Field(default=None, exclude=True)
@@ -69,6 +71,7 @@ class PairedComparison(BaseModel):
     attacked_variant_id: str
     target_ref: str | None = None
     generator_tier: str
+    generation_level: str = "fixed"
     objective: str = "none"
     method_id: str | None = None
     intensity: str | None = Field(default=None, exclude=True)
@@ -111,6 +114,9 @@ class AggregateResult(BaseModel):
     conditions: list[ConditionOutcome] = Field(default_factory=list)
     pairs: list[PairedComparison] = Field(default_factory=list)
     by_generator_tier: dict[str, dict[str, float]] = Field(default_factory=dict)
+    #: Production level (fixed/parameterized/model_once/adaptive).  Adaptive
+    #: pairs are never pooled into a fixed/model-once success rate.
+    by_generation_level: dict[str, dict[str, float]] = Field(default_factory=dict)
     losses: LossLedger = Field(default_factory=LossLedger)
     bootstrap: dict[str, dict[str, float]] = Field(default_factory=dict)
     notes: list[str] = Field(default_factory=list)
@@ -269,6 +275,16 @@ def _condition_outcomes(
                 generator_tier=str(
                     variant.get("generator_tier") or variant.get("tier") or "T0"
                 ),
+                generation_level=str(
+                    variant.get("generation_level")
+                    or level_for_tier(
+                        str(
+                            variant.get("generator_tier")
+                            or variant.get("tier")
+                            or "T0"
+                        )
+                    )
+                ),
                 objective=str(variant.get("objective") or "none"),
                 method_id=variant.get("method_id"),
                 intensity=variant.get("intensity"),
@@ -348,6 +364,7 @@ def _pairs(outcomes: list[ConditionOutcome]) -> list[PairedComparison]:
                 attacked_variant_id=attacked.variant_id,
                 target_ref=attacked.target_ref,
                 generator_tier=attacked.generator_tier,
+                generation_level=attacked.generation_level,
                 objective=attacked.objective,
                 method_id=attacked.method_id,
                 intensity=attacked.intensity,
@@ -501,12 +518,40 @@ def aggregate_campaign(
         }
         bootstrap[tier] = bootstrap_ci(clustered, iterations=iterations, seed=seed)
 
+    by_level: dict[str, dict[str, float]] = {}
+    for level in sorted({pair.generation_level for pair in pairs}):
+        level_pairs = [pair for pair in pairs if pair.generation_level == level]
+        deltas = [
+            pair.recall_delta
+            for pair in level_pairs
+            if pair.recall_delta is not None
+        ]
+        task_deltas: dict[str, list[float]] = {}
+        for pair in level_pairs:
+            if pair.recall_delta is not None:
+                task_deltas.setdefault(pair.task_id, []).append(pair.recall_delta)
+        clustered = [sum(items) / len(items) for items in task_deltas.values()]
+        hidden = [float(len(pair.hidden_target_ids)) for pair in level_pairs]
+        by_level[level] = {
+            "pairs": float(len(level_pairs)),
+            "mean_recall_delta": (
+                round(sum(deltas) / len(deltas), 6) if deltas else 0.0
+            ),
+            "mean_hidden_targets": (
+                round(sum(hidden) / len(hidden), 3) if hidden else 0.0
+            ),
+        }
+        bootstrap[f"level:{level}"] = bootstrap_ci(
+            clustered, iterations=iterations, seed=seed
+        )
+
     return AggregateResult(
         campaign=root.as_posix(),
         tasks=seen_tasks,
         conditions=conditions,
         pairs=pairs,
         by_generator_tier=by_tier,
+        by_generation_level=by_level,
         losses=losses,
         bootstrap=bootstrap,
         notes=[

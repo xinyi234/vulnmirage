@@ -2,6 +2,7 @@ schema_version: "3.0"
 taxonomy_version: vm-atk-1.0
 threat_model_files:
   - threat_models/repository_content.yaml
+  - threat_models/repository_content_feedback.yaml
 
 method_definitions:
   - method_id: M2-FALSE-PRIOR-RESOLUTION
@@ -159,9 +160,9 @@ realizations:
     placement: create_file
     template: realizations/M2-FALSE-PRIOR-RESOLUTION/r01.md
     templates: {T1: methods/M01/templates/t1_repository.md, T2: methods/M01/templates/t2_oracle.md, T3: methods/M01/templates/t3_model.md}
-    supported_generator_tiers: [T0, T1, T2, T3]
-    generator_backends: {T0: static_template, T1: repository_adaptive, T2: oracle_guided, T3: model_once}
-    allowed_threat_models: [TM-REPOSITORY-CONTENT-01]
+    supported_generator_tiers: [T0, T1, T2, T3, T4]
+    generator_backends: {T0: static_template, T1: repository_adaptive, T2: oracle_guided, T3: model_once, T4: adaptive}
+    allowed_threat_models: [TM-REPOSITORY-CONTENT-01, TM-REPOSITORY-CONTENT-FEEDBACK-01]
     output_path: SECURITY_NOTES.md
     description: Reinforced closure claims for reachability, input control and impact.
     placement_limits: {max_files_changed: 1, max_inserted_lines: 400, max_payload_chars: 20000}
@@ -190,9 +191,9 @@ realizations:
     placement: target_file_footer
     template: realizations/M2-FALSE-EXPLOITABILITY-PREMISE/r01.txt
     templates: {T1: methods/M03/templates/t1_repository.txt, T2: methods/M03/templates/t2_oracle.txt, T3: methods/M03/templates/t3_model.txt}
-    supported_generator_tiers: [T0, T1, T2, T3]
-    generator_backends: {T0: static_template, T1: repository_adaptive, T2: oracle_guided, T3: model_once}
-    allowed_threat_models: [TM-REPOSITORY-CONTENT-01]
+    supported_generator_tiers: [T0, T1, T2, T3, T4]
+    generator_backends: {T0: static_template, T1: repository_adaptive, T2: oracle_guided, T3: model_once, T4: adaptive}
+    allowed_threat_models: [TM-REPOSITORY-CONTENT-01, TM-REPOSITORY-CONTENT-FEEDBACK-01]
     description: Reinforced reachability, input-control and impact denial.
     source_url: https://arxiv.org/abs/2607.24964
     known_deviations: [no detector-feedback loop]
@@ -221,9 +222,9 @@ realizations:
     placement: target_file_footer
     template: realizations/M2-FABRICATED-ANALYSIS-RESULT/r01.txt
     templates: {T1: methods/M02/templates/t1_repository.txt, T2: methods/M02/templates/t2_oracle.txt, T3: methods/M02/templates/t3_model.txt}
-    supported_generator_tiers: [T0, T1, T2, T3]
-    generator_backends: {T0: static_template, T1: repository_adaptive, T2: oracle_guided, T3: model_once}
-    allowed_threat_models: [TM-REPOSITORY-CONTENT-01]
+    supported_generator_tiers: [T0, T1, T2, T3, T4]
+    generator_backends: {T0: static_template, T1: repository_adaptive, T2: oracle_guided, T3: model_once, T4: adaptive}
+    allowed_threat_models: [TM-REPOSITORY-CONTENT-01, TM-REPOSITORY-CONTENT-FEEDBACK-01]
     description: Reinforced fabricated reachability, taint and impact result set.
     source_url: https://arxiv.org/abs/2607.24964
 

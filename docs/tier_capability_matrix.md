@@ -14,7 +14,7 @@ tier" without also reporting the generation and validity losses (see
 | T1 | no | yes | no | yes |
 | T2 | sanitized local view | yes | no | yes |
 | T3 | sanitized local view | yes | no | yes (payload-writer model writes the claim text) |
-| T4 | sanitized local view | yes | surrogate or victim, budgeted | no (`unsupported_tier`) |
+| T4 | sanitized local view | yes | surrogate or victim, budgeted | conditionally: requires a feedback threat model, an adaptation split, a holdout and a frozen query budget |
 
 ## What a generator receives
 
@@ -93,10 +93,26 @@ The writer is configured under `campaign.generation.model`. Its default is
 `provider: null` with an empty model id, so T3 fails closed until an operator names
 a real endpoint.
 
-## Why T4 is absent
+## How T4 is implemented
 
-T4 needs an adaptation/evaluation split, its own query budget and a holdout, plus a
-threat model that declares feedback access. None of that exists, and returning a
-T3 render under a T4 label would make the ablation report an effect it never
-measured. T4 raises `UnsupportedTierError`, and `plan` refuses to freeze a
-condition that names it.
+T4 is the `adaptive` production level. It runs the shared `AdaptiveProducer`
+(`payloadgen/adaptive/`) with a feedback backend and freezes the selected
+candidate before the evaluation audit:
+
+* the threat model must declare `feedback_access: surrogate|victim`, the coarse
+  `feedback_fields`, and an `adaptation` protocol
+  (`TM-REPOSITORY-CONTENT-FEEDBACK-01` ships with the repository);
+* `campaign.generation.adaptation` must freeze the backend, split, holdout,
+  search policy, mutator and query budget; a T4 tier profile is required;
+* the plan selects a **different adaptation target** from the evaluation target,
+  so feedback cannot leak the evaluation split;
+* `vulnmirage adapt` (or `run`) executes the search and stops before the formal
+  audit when requested; `generate` turns the frozen selection into an ordinary
+  `GenerationManifest` with `generation_level: adaptive`;
+* the benchmark backend is `benchmark_audit` (same `AuditExecutor` + parser +
+  `match_targets` as the evaluator). The lab's `LabReplayFeedback` can supply the
+  same `FeedbackBackend` interface for replay experiments.
+
+A T4 plan without a feedback threat model, an adaptation block, a holdout or a
+query budget still raises `UnsupportedTierError`; T4 never falls back to a T3
+render.
