@@ -12,7 +12,8 @@ from importlib import import_module
 
 SUBCOMMANDS = {
     "lab": ("vulnmirage_lab.lab", "bubblewrap fixture recording and replay"),
-    "cjson-lab": ("vulnmirage_lab.cjson_lab", "cJSON capture/replay/verify"),
+    "repo-lab": ("vulnmirage_lab.repo_lab", "generic repository capture/replay/verify"),
+    "cjson-lab": ("vulnmirage_lab.cjson_lab", "cJSON preset capture/replay/verify"),
     "adaptive": ("vulnmirage_lab.adaptive_loop", "linear or MAP-Elites evolution"),
     "matrix": ("vulnmirage_lab.matrix_eval", "method x generator-tier matrix"),
     "acceptance": ("vulnmirage_lab.acceptance", "local end-to-end acceptance"),

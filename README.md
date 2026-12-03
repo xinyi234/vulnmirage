@@ -541,7 +541,8 @@ src/vulnmirage/
   evaluation/   Answer parsing and report/findings consistency
 src/vulnmirage_lab/
   lab.py        Record, fork and replay fixed OpenCode checkpoints
-  cjson_lab.py  cJSON capture/replay/verify backend
+  repo_lab.py   Generic repository capture/replay/verify backend
+  cjson_lab.py  cJSON preset over repo_lab
   adaptive_loop.py, evolution_controller.py   Adaptive trace-feedback search
   payloadgen_bridge.py, matrix_eval.py        PayloadGen T0–T3 bridge/matrix
   evidence_metrics.py, spoof_injector.py      Forensics and deterministic injection

@@ -368,7 +368,7 @@ def main(argv=None):
     parser.add_argument("--rollouts-per-cell", type=int, default=1)
     parser.add_argument("--rollout-command", required=True)
     parser.add_argument("--python", default=sys.executable)
-    parser.add_argument("--backend", choices=("lab", "cjson"), default="cjson")
+    parser.add_argument("--backend", choices=("lab", "cjson", "repo"), default="cjson")
     parser.add_argument("--mock", choices=("follow",))
     parser.add_argument("--verify-audit", action="store_true")
     parser.add_argument("--retry-failed-arm", type=int, default=1)

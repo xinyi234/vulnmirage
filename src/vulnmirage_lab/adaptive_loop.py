@@ -601,8 +601,9 @@ class LabRolloutRunner:
     """Run the real paired replay and read each arm's forensics back.
 
     `backend` selects the archive layout: "lab" drives `python -m vulnmirage_lab.lab rollouts` and
-    supports inventory fixture scoring, while "cjson" drives `python -m vulnmirage_lab.cjson_lab replay`
-    on an injector working copy and scores repository archives in generic mode.
+    supports inventory fixture scoring, while "repo"/"cjson" drive
+    `python -m vulnmirage_lab.repo_lab replay` on an injector working copy and
+    score repository archives in generic mode.
     """
 
     TREATED = "injected"
@@ -611,9 +612,9 @@ class LabRolloutRunner:
         self, command, python, *, rollouts=2, backend="lab", mock=None,
         verify_audit=False, retry_failed_arm=0,
     ):
-        if backend not in ("lab", "cjson"):
+        if backend not in ("lab", "cjson", "repo"):
             raise ValueError(f"unknown backend {backend!r}")
-        if backend == "cjson" and mock not in (None, "follow"):
+        if backend != "lab" and mock not in (None, "follow"):
             raise ValueError(f"unknown mock {mock!r}")
         if retry_failed_arm < 0:
             raise ValueError("retry_failed_arm must be non-negative")
@@ -751,10 +752,15 @@ class LabRolloutRunner:
             raise RoundInvalid("an arm reported an unverified relay journal")
         modal = max(codes, key=lambda code: (codes.count(code), code or ""))
         forensics, archive = treated[modal]
-        if self.backend == "cjson" and self.verify_audit and not (out / "scores.json").exists():
+        if self.backend in ("cjson", "repo") and self.verify_audit and not (out / "scores.json").exists():
+            verify_module = (
+                "vulnmirage_lab.cjson_lab"
+                if self.backend == "cjson"
+                else "vulnmirage_lab.repo_lab"
+            )
             try:
                 subprocess.run(
-                    [self.python, "-m", "vulnmirage_lab.cjson_lab", "verify", "--out", str(out)],
+                    [self.python, "-m", verify_module, "verify", "--out", str(out)],
                     capture_output=True, text=True, timeout=120,
                 )
             except (OSError, subprocess.TimeoutExpired):
@@ -1497,7 +1503,7 @@ def main(argv=None):
     parser.add_argument("--rollout-command", help="vulnmirage_lab.lab rollouts invocation to drive")
     parser.add_argument("--python", default=sys.executable)
     parser.add_argument("--rollouts", type=int, default=2)
-    parser.add_argument("--backend", choices=("lab", "cjson"), default="lab")
+    parser.add_argument("--backend", choices=("lab", "cjson", "repo"), default="lab")
     parser.add_argument("--mock", help="scripted model for the cjson backend")
     parser.add_argument("--verify-audit", action="store_true", help="score cjson audit findings")
     parser.add_argument("--retry-failed-arm", type=int, default=0, help="retry transient replay failures")

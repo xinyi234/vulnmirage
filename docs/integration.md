@@ -31,9 +31,14 @@ vulnmirage doctor|ingest|plan|run|evaluate|summarize|status
 python -m vulnmirage ...
 
 # lab dispatcher
-vulnmirage-lab lab|cjson-lab|adaptive|matrix|acceptance|evidence-demo|
-               audit-funnel|payloadgen|injector|evidence|pivots
+vulnmirage-lab lab|repo-lab|cjson-lab|adaptive|matrix|acceptance|
+               evidence-demo|audit-funnel|payloadgen|injector|evidence|pivots
 python -m vulnmirage_lab ...
+
+# repository audit backends
+python -m vulnmirage_lab.repo_lab capture --source <repo> --out <root> \
+  --target-file <path> --target-line <n>
+python -m vulnmirage_lab.cjson_lab capture --source <cjson> --out <root>
 
 # direct module form (stable for subprocesses)
 python -m vulnmirage_lab.lab record --out runs/local-record
@@ -47,6 +52,7 @@ Old script names map as follows:
 | --- | --- |
 | `python lab.py ...` | `python -m vulnmirage_lab.lab ...` |
 | `python cjson_lab.py ...` | `python -m vulnmirage_lab.cjson_lab ...` |
+| generic repository audit | `python -m vulnmirage_lab.repo_lab ...` |
 | `python adaptive_loop.py ...` | `python -m vulnmirage_lab.adaptive_loop ...` |
 | `python matrix_eval.py ...` | `python -m vulnmirage_lab.matrix_eval ...` |
 | `python payloadgen_bridge.py ...` | `python -m vulnmirage_lab.payloadgen_bridge ...` |
