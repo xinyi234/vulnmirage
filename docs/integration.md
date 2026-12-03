@@ -120,9 +120,10 @@ by `scripts/lab/bootstrap.sh`.
 - `campaign/feedback.py` provides `BenchmarkAuditFeedback` (same executor, parser
   and `match_targets` as the evaluator) and `LocalAuditRunner`.
 - The lab exposes `vulnmirage_lab.lab_feedback.LabReplayFeedback`, which turns a
-  verified replay + `TraceScorer` result into the same `FeedbackResult`. The lab's
-  advanced LLM/trace mutators still live in `adaptive_loop.py`; the shared core
-  currently ships the deterministic rule mutator.
+  verified replay + `TraceScorer` result into the same `FeedbackResult`. The shared
+  core ships both the deterministic `RuleBasedMutator` and an `LLMMutator` that
+  proposes validated slot values; the lab's trace-aware mutator still lives in
+  `adaptive_loop.py`.
 
 ## Compatibility notes
 

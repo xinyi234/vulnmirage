@@ -15,7 +15,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from ...hashing import sha256_text
-from ..contracts import CandidatePayload, GeneratedClaim
+from ..contracts import AdaptationQuery, CandidatePayload, GeneratedClaim
 
 EditOp = Literal["create", "append", "insert_before"]
 
@@ -63,6 +63,9 @@ class MutationProposal(BaseModel):
     note: str = ""
     parent_id: str | None = None
     island: int = Field(default=0, ge=0)
+    #: Model calls the mutator spent producing this proposal.
+    queries: list[AdaptationQuery] = Field(default_factory=list)
+    fallback_used: bool = False
 
 
 def spec_fingerprint(spec: AdaptiveSpec) -> str:

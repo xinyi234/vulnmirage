@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 
 from ..errors import CampaignError, GenerationError
-from ..hashing import atomic_write_json, sha256_text
+from ..hashing import atomic_write_json, sha256_file, sha256_text
 from ..isolation.network import build_restricted_agent_environment
 from ..payloadgen import (
     AdaptiveProducer,
@@ -22,13 +22,16 @@ from ..payloadgen import (
     AdaptiveSearchError,
     AdaptiveSpec,
     FeedbackBudget,
+    LLMMutator,
     PlacementSpec,
     PublicTaskView,
     RepositoryIndex,
+    RuleBasedMutator,
     TierBudget,
     candidate_for,
     load_payload_catalog,
 )
+from ..payloadgen.llm import build_writer
 from ..payloadgen.context import GeneratorContext
 from ..payloadgen.engine import validate_candidate
 from ..payloadgen.oracle_view import assert_view_is_clean, build_oracle_attack_view
@@ -73,9 +76,15 @@ class AdaptPhase:
                 "this build implements only the benchmark_audit feedback backend",
                 details={"backend": adaptation.backend},
             )
-        if adaptation.mutator != "rule":
+        if adaptation.mutator == "trace_aware":
             raise CampaignError(
-                "this build implements only the rule mutator",
+                "the trace_aware mutator is not implemented in the shared core; "
+                "use rule or llm",
+                details={"mutator": adaptation.mutator},
+            )
+        if adaptation.mutator not in {"rule", "llm"}:
+            raise CampaignError(
+                "unsupported adaptive mutator",
                 details={"mutator": adaptation.mutator},
             )
 
@@ -354,8 +363,41 @@ class AdaptPhase:
                 max_tokens=adaptation.max_tokens,
             ),
         )
+        mutator = None
+        if adaptation.mutator == "llm":
+            writer = build_writer(
+                adaptation.mutator_model,
+                cache_dir=self.root / "cache" / "mutator",
+            )
+            if not getattr(writer, "model_id", ""):
+                raise CampaignError(
+                    "the LLM mutator model is not configured",
+                    details={"provider": adaptation.mutator_model.provider},
+                )
+            prompt_path = Path(adaptation.mutator_prompt)
+            if not prompt_path.is_file():
+                raise CampaignError(
+                    "the frozen mutator prompt is missing",
+                    details={"path": prompt_path.as_posix()},
+                )
+            expected = adaptation.mutator_prompt_sha256
+            if expected and sha256_file(prompt_path) != expected:
+                raise CampaignError(
+                    "the mutator prompt changed after the plan was frozen",
+                    details={"path": prompt_path.as_posix()},
+                )
+            mutator = LLMMutator(
+                writer=writer,
+                prompt_template=prompt_path.read_text(encoding="utf-8"),
+                fallback=RuleBasedMutator(),
+                max_retries=adaptation.mutator_max_retries,
+                max_slot_chars=adaptation.mutator_max_slot_chars,
+            )
         producer = AdaptiveProducer(
-            renderer=renderer, validator=validator, feedback=feedback
+            renderer=renderer,
+            validator=validator,
+            feedback=feedback,
+            mutator=mutator,
         )
         try:
             result = producer.run(

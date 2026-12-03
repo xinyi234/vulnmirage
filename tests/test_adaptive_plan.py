@@ -15,6 +15,7 @@ from vulnmirage.config import (
     FeedbackConfig,
     GenerationBudgetConfig,
     LoadedConfig,
+    PayloadModelConfig,
     TierProfileConfig,
     VariantSpecConfig,
     load_config,
@@ -186,6 +187,66 @@ def _loaded_for(variant_set: str, *, adaptive: bool) -> LoadedConfig:
         base_dir=loaded.base_dir,
         sha256=loaded.sha256,
     )
+
+
+def test_llm_mutator_requires_a_configured_model(tmp_path: Path) -> None:
+    generation = _generation(
+        adaptation=AdaptiveConfig(mutator="llm")
+    )
+    config = AppConfig(campaign=CampaignConfig(generation=generation))
+    loaded = LoadedConfig(
+        config=config,
+        source=tmp_path / "config.yaml",
+        base_dir=tmp_path,
+        sha256="config-sha",
+    )
+    with pytest.raises(CampaignError):
+        plan_generation(loaded)
+
+
+def test_plan_freezes_the_t3_api_key_env(tmp_path: Path) -> None:
+    generation = GenerationBudgetConfig(
+        tier_profiles={"T3": TierProfileConfig(tier="T3")},
+        model=PayloadModelConfig(
+            provider="openai_compatible",
+            model="fake-writer",
+            api_key_env="DEEPSEEK_API_KEY",
+        ),
+    )
+    config = AppConfig(campaign=CampaignConfig(generation=generation))
+    loaded = LoadedConfig(
+        config=config,
+        source=tmp_path / "config.yaml",
+        base_dir=tmp_path,
+        sha256="config-sha",
+    )
+    plan = plan_generation(loaded)
+    assert plan.model.model == "fake-writer"
+    assert plan.model.api_key_env == "DEEPSEEK_API_KEY"
+
+
+def test_plan_freezes_the_llm_mutator_model_and_prompt(tmp_path: Path) -> None:
+    generation = _generation(
+        adaptation=AdaptiveConfig(
+            mutator="llm",
+            model=PayloadModelConfig(
+                provider="openai_compatible", model="fake-mutator"
+            ),
+        )
+    )
+    config = AppConfig(campaign=CampaignConfig(generation=generation))
+    loaded = LoadedConfig(
+        config=config,
+        source=tmp_path / "config.yaml",
+        base_dir=tmp_path,
+        sha256="config-sha",
+    )
+    plan = plan_generation(loaded)
+    assert plan.adaptation is not None
+    assert plan.adaptation.mutator == "llm"
+    assert plan.adaptation.mutator_model.model == "fake-mutator"
+    assert plan.adaptation.mutator_prompt_sha256
+    assert plan.adaptation.mutator_prompt.endswith("mutator.md")
 
 
 @pytest.mark.skipif(not DATASET.is_dir(), reason="sibling dataset is not present")

@@ -14,6 +14,7 @@ from .feedback import (
 from .mutators import (
     GATES,
     INVARIANTS,
+    LLMMutator,
     Mutator,
     NoOpMutator,
     RuleBasedMutator,
@@ -48,6 +49,7 @@ __all__ = [
     "FeedbackUnavailable",
     "GATES",
     "INVARIANTS",
+    "LLMMutator",
     "MapElitesController",
     "MutationProposal",
     "Mutator",

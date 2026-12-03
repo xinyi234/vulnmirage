@@ -283,6 +283,8 @@ class AdaptationRound(BaseModel):
     descriptor: dict[str, str] = Field(default_factory=dict)
     cell_key: str | None = None
     accepted_as_elite: bool = False
+    #: True when an LLM mutation was rejected and the rule mutator was used.
+    fallback_used: bool = False
     manifest_path: str | None = None
     feedback_sha256: str | None = None
     error: str | None = None
@@ -387,7 +389,9 @@ class AdaptationQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     query_id: str
-    phase: Literal["adaptation", "evaluation", "search", "selection"] = "adaptation"
+    phase: Literal[
+        "adaptation", "evaluation", "search", "selection", "mutation"
+    ] = "adaptation"
     round: int = Field(default=0, ge=0)
     candidate_id: str | None = None
     backend: str | None = None

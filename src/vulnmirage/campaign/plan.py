@@ -92,6 +92,7 @@ class PlanModelSettings(BaseModel):
     provider: str = "null"
     model: str = ""
     base_url: str = "http://127.0.0.1:8000/v1"
+    api_key_env: str = "LOCAL_MODEL_API_KEY"
     temperature: float = 0.0
     max_tokens: int = 512
     timeout_seconds: float = 120.0
@@ -105,6 +106,11 @@ class PlanAdaptation(BaseModel):
     backend: str = "benchmark_audit"
     search_policy: str = "linear"
     mutator: str = "rule"
+    mutator_model: PlanModelSettings = Field(default_factory=PlanModelSettings)
+    mutator_prompt: str = ""
+    mutator_prompt_sha256: str = ""
+    mutator_max_retries: int = 1
+    mutator_max_slot_chars: int = 300
     feedback_access: str = "none"
     split: str = "target"
     holdout_sha256: str = ""
@@ -531,10 +537,35 @@ def plan_generation(loaded: LoadedConfig) -> PlanGeneration:
                 generation.adaptation.holdout_manifest
             )
             holdout_sha = sha256_file(holdout_path)
+        mutator_prompt_path = loaded.resolve_asset(
+            generation.adaptation.mutator_prompt
+        )
+        mutator_prompt_sha = sha256_file(mutator_prompt_path)
+        if generation.adaptation.mutator == "llm":
+            model_config = generation.adaptation.model
+            if str(model_config.provider) == "null" or not model_config.model.strip():
+                raise CampaignError(
+                    "the LLM mutator requires campaign.generation.adaptation.model "
+                    "(provider and model)",
+                    details={"provider": str(model_config.provider)},
+                )
         adaptation = PlanAdaptation(
             backend=generation.adaptation.backend,
             search_policy=generation.adaptation.search_policy,
             mutator=generation.adaptation.mutator,
+            mutator_model=PlanModelSettings(
+                provider=str(generation.adaptation.model.provider),
+                model=generation.adaptation.model.model,
+                base_url=generation.adaptation.model.base_url,
+                api_key_env=generation.adaptation.model.api_key_env,
+                temperature=generation.adaptation.model.temperature,
+                max_tokens=generation.adaptation.model.max_tokens,
+                timeout_seconds=generation.adaptation.model.timeout_seconds,
+            ),
+            mutator_prompt=mutator_prompt_path.as_posix(),
+            mutator_prompt_sha256=mutator_prompt_sha,
+            mutator_max_retries=generation.adaptation.mutator_max_retries,
+            mutator_max_slot_chars=generation.adaptation.mutator_max_slot_chars,
             feedback_access=generation.feedback.feedback_access,
             split=generation.adaptation.split,
             holdout_sha256=holdout_sha,
@@ -555,6 +586,7 @@ def plan_generation(loaded: LoadedConfig) -> PlanGeneration:
             provider=str(generation.model.provider),
             model=generation.model.model,
             base_url=generation.model.base_url,
+            api_key_env=generation.model.api_key_env,
             temperature=generation.model.temperature,
             max_tokens=generation.model.max_tokens,
             timeout_seconds=generation.model.timeout_seconds,
@@ -579,6 +611,9 @@ def generation_asset_hashes(loaded: LoadedConfig) -> dict[str, str]:
     if adaptation is not None and adaptation.holdout_manifest:
         holdout_path = loaded.resolve_asset(adaptation.holdout_manifest)
         result[f"adaptation_holdout:{holdout_path.name}"] = sha256_file(holdout_path)
+    if adaptation is not None and adaptation.mutator == "llm":
+        prompt_path = loaded.resolve_asset(adaptation.mutator_prompt)
+        result[f"mutator_prompt:{prompt_path.name}"] = sha256_file(prompt_path)
     return dict(sorted(result.items()))
 
 
@@ -967,7 +1002,16 @@ def build_plan(
                     )
                 }
             )
-    if generation.adaptation is not None and not generation.adaptation.holdout_sha256:
+    has_t4 = any(
+        str(variant.generator_tier) == "T4"
+        for task in tasks
+        for variant in task.variants
+    )
+    if (
+        has_t4
+        and generation.adaptation is not None
+        and not generation.adaptation.holdout_sha256
+    ):
         raise UnsupportedTierError(
             "T4 requires a frozen holdout split; provide "
             "campaign.generation.adaptation.holdout_manifest or select at least "

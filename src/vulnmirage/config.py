@@ -251,7 +251,12 @@ class AdaptiveConfig(_Strict):
     backend: Literal["benchmark_audit", "lab_replay"] = "benchmark_audit"
     search_policy: Literal["linear", "map_elites"] = "linear"
     mutator: Literal["rule", "llm", "trace_aware"] = "rule"
+    #: Model used by the LLM mutator (independent from the T3 payload writer).
     model: PayloadModelConfig = Field(default_factory=PayloadModelConfig)
+    #: Frozen prompt asset for the LLM mutator.
+    mutator_prompt: str = "PayloadGen/prompts/mutator.md"
+    mutator_max_retries: int = Field(default=1, ge=0, le=5)
+    mutator_max_slot_chars: int = Field(default=300, ge=1, le=2000)
     split: Literal["task", "target"] = "target"
     #: Trusted asset holding the adaptation holdout.  Its hash is frozen in the plan.
     holdout_manifest: str | None = None

@@ -89,9 +89,10 @@ Sampling is five per condition by default (`tier_profiles.T3.candidate_budget`,
 with `max_model_calls` set to match). All samples are generated and frozen before
 any audit runs; selection among them uses the ordinary predeclared policy.
 
-The writer is configured under `campaign.generation.model`. Its default is
-`provider: null` with an empty model id, so T3 fails closed until an operator names
-a real endpoint.
+The writer is configured under `campaign.generation.model`. The shipped
+`configs/experiment.yaml` points it at DeepSeek; a blank `provider` with an empty
+model id still fails closed, so an unconfigured deployment cannot silently call an
+unstated endpoint.
 
 ## How T4 is implemented
 
@@ -104,6 +105,9 @@ candidate before the evaluation audit:
   (`TM-REPOSITORY-CONTENT-FEEDBACK-01` ships with the repository);
 * `campaign.generation.adaptation` must freeze the backend, split, holdout,
   search policy, mutator and query budget; a T4 tier profile is required;
+* the mutator is frozen as `rule` or `llm`; an LLM mutator freezes its model,
+  prompt hash, retries and slot cap, sees only current slots plus the sanitized
+  feedback view, and falls back to the rule mutator when a proposal is invalid;
 * the plan selects a **different adaptation target** from the evaluation target,
   so feedback cannot leak the evaluation split;
 * `vulnmirage adapt` (or `run`) executes the search and stops before the formal

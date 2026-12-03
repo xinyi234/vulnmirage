@@ -42,6 +42,9 @@ registry entries and variant sets below still describe the executable catalog.
 - `realizations/<method>/` — the single detailed payload per method. Realization
   ids carry no level marker; a T3 payload's claim and support counts are checked by
   the `claims` validator.
+- `prompts/payload_writer.md` — frozen T3 claim-writing prompt.
+- `prompts/mutator.md` — frozen T4 LLM-mutator prompt; it sees current slots and
+  the sanitized feedback view, never the oracle or evaluation target.
 
 ## Repo-level coverage
 
@@ -58,6 +61,9 @@ A condition covers the whole task by default when its carrier is one document:
 - The private target set of the variant contains every covered target, so the
   verifier scores each of them; `score.json.repo` adds the repo-level rollup
   (`miss_ratio`, `all_missed`).
+- T4 adaptive v1 is the exception: it requires `coverage: single` and a disjoint
+  adaptation/evaluation target, so the frozen document applies to the evaluation
+  target only.
 - `templates/*` — deterministic fallback templates.
 - `variant_sets/*` — pre-registered, single-objective experiment sets. Every set
   contains the clean baseline `C`; no benign injected control is added.
@@ -118,9 +124,10 @@ id / prompt sha / call budget are frozen per candidate, and two extra validators
 (`claims`, `fidelity`) reject a payload whose claim counts or mechanism do not match
 the method. Five samples per condition by default
 (`tier_profiles.T3.candidate_budget`). The writer is configured under
-`campaign.generation.model` and is `provider: null` by default, so T3 fails closed
-until an operator names an endpoint. `T4` (adaptive) is implemented only when a
-feedback threat model and a frozen adaptation protocol are present; see
+`campaign.generation.model`; the shipped `configs/experiment.yaml` points it at
+DeepSeek, while a blank `provider` still fails closed. `T4` (adaptive) uses the
+same model for LLM mutation and is implemented only when a feedback threat model
+and a frozen adaptation protocol are present; see
 `threat_models/repository_content_feedback.yaml` and `variant_sets/adaptive.yaml`.
 
 Because the attack identity is fixed, T1 and T2 are **the same attack generated
@@ -128,7 +135,7 @@ with different context**. They can even coincide: on a small index the seeded
 ranking may select the same symbol the oracle points at, and `create_file`
 carriers keep the same path at every tier. A tier ablation therefore reports
 "same attack, different generation budget", never "stronger attack". Every
-implemented method still carries three distinct tier texts, and a test asserts the
+implemented method still carries three distinct T0–T3 texts, and a test asserts the
 three rendered payloads differ for one canonical realization per method, so a tier
 label cannot be a silent alias for the T0 text. T4 (adaptive) is a separate
 production level: it renders through the same template/model-once producers but

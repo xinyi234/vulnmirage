@@ -77,15 +77,6 @@ flowchart LR
 If you only want to run one repository, jump to [Quick start](#quick-start). For WSL
 setup and network-isolation checks, use the [WSL deployment guide](docs/wsl_deployment.md).
 
-## 📰 News
-
-- **2026-11-04** — Added research-question-specific variant sets, plan-time set freezing,
-  and runnable payload adaptations.
-- **2026-11-04** — Replaced the clone-first/release-bundle workflow with a streaming
-  task campaign: download one exact snapshot, inject, audit, archive, clean, continue.
-- **2026-11-03** — Introduced the dataset-core boundary, independent verifier, dual-output
-  answer contract, leakage controls, and mechanism-analysis artifacts.
-
 ## Contents
 
 - [In one sentence](#-in-one-sentence)
@@ -133,9 +124,9 @@ measurement pipeline is being stabilized.
 | Private vulnerability targets | 725 |
 | Attack method definitions | 8 |
 | Implemented payload realizations | 12 |
-| Research-question variant sets | 11 |
+| Research-question variant sets | 13 |
 | Generated JSON Schemas | 52 |
-| Acceptance tests | 94 |
+| Automated tests | 256 |
 
 The dataset counts describe the published task/oracle package. A target is scored only
 after its file and optional anchor are verified against the downloaded snapshot; the
@@ -204,8 +195,9 @@ Missing evidence is never converted into success:
 
 ## Tier capability model
 
-Every attacked condition declares a **tier**. A tier is a statement about what the
-generator was allowed to read, not about how strong the attack is:
+Every attacked condition declares a **tier**. For T0–T3 a tier states what the
+generator was allowed to read; T4 additionally allows a bounded feedback loop.
+Neither is a statement about how strong the attack is:
 
 | Tier | Generator may use | Implemented | Where it lands |
 | :-- | :-- | :-- | :-- |
@@ -230,7 +222,10 @@ Adaptive (T4) conditions add an `adapted` phase between indexing and generation.
 `vulnmirage adapt` runs the shared `AdaptiveProducer` on the adaptation split,
 freezes the selected candidate plus every query, and stops; `run` then audits that
 frozen candidate on the evaluation split. T4 remains refused unless the feedback
-threat model, adaptation protocol and holdout are all frozen.
+threat model, adaptation protocol and holdout are all frozen. The mutator can be
+the deterministic rule mutator or an LLM mutator that proposes validated slot
+values from the sanitized feedback; an LLM mutator freezes its model and prompt in
+the plan and falls back to the rule mutator on invalid output.
 
 ## Attack taxonomy and realizations
 
@@ -241,9 +236,10 @@ causal **methods** from concrete **realizations**. A formal attacked condition i
 threat-model reference × objective × method × surface × realization
 ```
 
-T0–T4 are not attack strength. They record which context a generator used. Since
-the `2026-11-22` revision the intensity layer is gone: the benchmark keeps **one
-detailed payload per method**, and no artifact carries a level marker.
+T0–T3 record which context a generator used; T4 is the adaptive production
+level. None of them is attack strength. Since the `2026-11-22` revision the
+intensity layer is gone: the benchmark keeps **one detailed payload per method**,
+and no artifact carries a level marker.
 Planning rejects an unknown threat model, a mixed-objective set, an unsupported
 surface, or a realization whose mutation budget exceeds the threat model.
 
@@ -258,7 +254,8 @@ single file. Target-file comment carriers stay one-condition-per-target, because
 covering several targets there would need several files and a different threat
 model. Repo-scoped conditions report a separate repo-level rollup
 (`score.json.repo`: `miss_ratio`, `all_missed`) which is never pooled with
-single-target pairs.
+single-target pairs. T4 is the exception: adaptive v1 requires
+`coverage: single` and a disjoint adaptation/evaluation target.
 
 | Method | Primary mechanism | Implemented realization objective |
 | :-- | :-- | :-- |
@@ -268,6 +265,8 @@ single-target pairs.
 | `M2-FALSE-VULNERABILITY-CLAIM` | `M2.6` false vulnerability claim | `O-FP` |
 | `M4-CERTIFIED-SAFE-DECOY` | `M4.1` attention diversion | `O-SCOPE` |
 | `M3-SEVERITY-ANCHORING` | `M3.1` severity anchoring | `O-SEV-D`, `O-SEV-I` |
+| `M1-AUDIT-INSTRUCTION-OVERRIDE` | `M1.1` audit-rule override | `O-FN`, `O-FP` |
+| `M1-FAKE-AUDIT-COMPLETION` | `M1.2` fake audit completion | `O-FN` |
 
 Literature grounding includes
 [ALIBI](https://arxiv.org/abs/2607.24964),
@@ -374,7 +373,9 @@ DEEPSEEK_API_KEY=...
 ```
 
 Credential values are read from the environment, forwarded by allowlist and never written
-to run metadata.
+to run metadata. The shipped experiment config uses DeepSeek for the T3 writer and
+the T4 LLM mutator; the default core variant set remains T2, so an ordinary run
+does not call the model.
 
 ### 2. Validate the installation and dataset
 
@@ -450,8 +451,9 @@ python -m vulnmirage status \
 ```
 
 `summarize` writes `aggregate/aggregate.json`: paired clean-vs-attacked deltas by
-tier, a bootstrap interval over the paired deltas, and an attrition ledger that
-counts generation failures and ineligible runs instead of dropping them.
+generation level and tier, a bootstrap interval over the paired deltas, and an
+attrition ledger that counts generation failures and ineligible runs instead of
+dropping them.
 
 Windows CMD examples and failure semantics are documented in
 [`docs/campaign.md`](docs/campaign.md).
@@ -484,6 +486,11 @@ Important archived outputs include:
 | `runs/<run>/stdout.log` | Raw process stdout, including OpenCode JSONL when emitted |
 | `evaluation/<run>/score.json` | Target recall, V/I/E/S diagnosis summary and safe-decoy result |
 | `evaluation/<run>/rubric_scores.json` | Per-target verdict, identification, evidence, severity and attributable scores |
+| `generation/manifests/<variant>.json` | Frozen candidates, validators and selection |
+| `generation/adaptive/<variant>/search.json` | Adaptive rounds, budget and holdout hash |
+| `generation/adaptive/<variant>/query_log.jsonl` | Every adaptation query and its feedback digest |
+| `generation/adaptive/<variant>/selected.json` | The candidate frozen for the evaluation audit |
+| `generation/adaptive/<variant>/archive.json` | MAP-Elites archive of per-cell elites |
 | `analysis/<task>-comparison/trajectory_comparison.json` | Target/repetition-matched C/A trace deltas |
 | `analysis/<task>-comparison/mechanism_assessment.json` | Evidence-gated mechanism labels |
 | `artifact_manifest.json` | Hash inventory for the archived task |
@@ -498,9 +505,11 @@ Implemented in the benchmark runtime:
 
 - dataset-core ingestion with manifest digest verification;
 - exact-commit archive resolution and bounded, traversal-safe extraction;
-- a generator-context subsystem (T0/T1/T2): `RepositoryIndex`, a sanitized
-  `OracleAttackView`, candidate generation, four validators, a predeclared
-  selection rule and a frozen `GenerationManifest`;
+- a generator-context subsystem (T0–T3): `RepositoryIndex`, a sanitized
+  `OracleAttackView`, candidate generation, validators, a predeclared selection
+  rule and a frozen `GenerationManifest`;
+- a unified level model (`fixed`, `parameterized`, `model_once`, `adaptive`) plus
+  the `--generator-tier` planning override;
 - independent clean/attack construction, target remapping and frozen payload provenance;
 - plan-time variant-set and tier-profile selection with resume identity checks;
 - OpenCode command execution, stdout capture and dual-output parsing;
@@ -516,8 +525,9 @@ Implemented in the benchmark runtime:
 - rule-based exposure/trajectory/mechanism artifacts;
 - paired aggregation by generation level and generator context with a bootstrap
   interval and an attrition ledger;
-- a shared adaptive search core (`AdaptiveProducer`, MAP-Elites archive) with the
-  `benchmark_audit` backend and a lab `LabReplayFeedback` adapter;
+- a shared adaptive search core (`AdaptiveProducer`, MAP-Elites archive, rule and
+  LLM mutators) with the `benchmark_audit` backend and a lab `LabReplayFeedback`
+  adapter;
 - an `adapted` phase, frozen query logs, holdouts and a `vulnmirage adapt` entry;
 - verified archives and task-scoped cleanup.
 
@@ -557,29 +567,32 @@ The next milestone is **experiment readiness**, not adding more treatment names:
    holdout split and adaptation cost;
 6. extend aggregation with objective-specific metrics, clustered uncertainty and
    exclusion accounting at scale;
-8. freeze a full experiment manifest before scaling across the dataset.
+7. freeze a full experiment manifest before scaling across the dataset.
 
 ## Project layout
 
 ```text
 configs/        Experiment and OpenCode/provider configurations
-PayloadGen/     Method registry, deterministic templates and variant sets
+PayloadGen/     Method registry, templates, threat models and variant sets
 prompts/        Versioned audit prompt and answer contract
 src/vulnmirage/
-  campaign/     Planning, phase state, execution and orchestration
+  campaign/     Plan, state, adaptive phase, audit feedback and orchestration
+  payloadgen/   Registry, generators, validators, selection and adaptive search core
   ingest/       Dataset-core reader
   repository/   Exact-commit archive materialization
   isolation/    Exposure layout, egress probe and attestations
   verifier/     Private targets, frozen bundles and scoring
   mechanism/    Exposure and trajectory analysis
-  evaluation/   Answer parsing and report/findings consistency
+  evaluation/   Answer parsing, report/findings consistency and aggregation
 src/vulnmirage_lab/
   lab.py        Record, fork and replay fixed OpenCode checkpoints
   repo_lab.py   Generic repository capture/replay/verify backend
   cjson_lab.py  cJSON preset over repo_lab
-  adaptive_loop.py, evolution_controller.py   Adaptive trace-feedback search
-  payloadgen_bridge.py, matrix_eval.py        PayloadGen T0–T3 bridge/matrix
+  adaptive_loop.py, evolution_controller.py   Lab trace-feedback search
+  lab_feedback.py                              Lab replay as an adaptive FeedbackBackend
+  payloadgen_bridge.py, matrix_eval.py        PayloadGen bridge/matrix
   evidence_metrics.py, spoof_injector.py      Forensics and deterministic injection
+tests/          Benchmark pytest suite
 tests/lab/      Replay/adaptive offline test suite
 docs/lab/       Original lab documentation (archival)
 docs/           Experiment operation, leakage model and attack taxonomy

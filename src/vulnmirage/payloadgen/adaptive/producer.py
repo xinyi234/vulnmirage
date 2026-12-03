@@ -119,6 +119,7 @@ class AdaptiveProducer:
         )
         rounds: list[AdaptationRound] = []
         queries: list[AdaptationQuery] = []
+        model_calls = 0
         candidates: list[CandidatePayload] = []
         validations: list[CandidateValidation] = []
         scores: dict[str, float] = {}
@@ -128,6 +129,7 @@ class AdaptiveProducer:
         island = 0
         last_feedback: FeedbackResult | None = None
         stop_reason: str | None = None
+        fallback_used = False
 
         for index in range(1, config.budget.max_rounds + 1):
             if index > 1:
@@ -143,6 +145,14 @@ class AdaptiveProducer:
                     parent_id=parent_id,
                     island=island,
                 )
+                projected = model_calls + len(proposal.queries)
+                if projected > config.budget.max_model_calls:
+                    queries.extend(proposal.queries)
+                    stop_reason = "model_call_budget_exhausted"
+                    break
+                model_calls = projected
+                queries.extend(proposal.queries)
+                fallback_used = proposal.fallback_used
                 current = proposal.spec
                 current_note = proposal.note
             else:
@@ -161,6 +171,7 @@ class AdaptiveProducer:
                         island=island,
                         spec_fingerprint=fingerprint,
                         status="skipped_duplicate",
+                        fallback_used=fallback_used,
                     )
                 )
                 continue
@@ -186,6 +197,7 @@ class AdaptiveProducer:
                         island=island,
                         spec_fingerprint=fingerprint,
                         status="invalid",
+                        fallback_used=fallback_used,
                         error="candidate validation did not pass",
                     )
                 )
@@ -213,6 +225,7 @@ class AdaptiveProducer:
                         island=island,
                         spec_fingerprint=fingerprint,
                         status="invalid",
+                        fallback_used=fallback_used,
                         error=result.reason or "feedback backend refused the round",
                     )
                 )
@@ -251,6 +264,7 @@ class AdaptiveProducer:
                     island=island,
                     spec_fingerprint=fingerprint,
                     status="evaluated",
+                    fallback_used=fallback_used,
                     diagnostic_code=result.diagnostic_code,
                     fitness=fitness,
                     goal_reached=result.goal_reached,

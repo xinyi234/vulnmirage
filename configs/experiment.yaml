@@ -95,9 +95,10 @@ campaign:
   # selected target of the task in one condition; target-file comment carriers stay
   # one-condition-per-target. Use "single" to force the old behaviour.
   coverage: auto
-  # Upper bound on how many targets of a task are covered. Raise it to sweep the
-  # whole repository; one keeps the first real run affordable.
-  max_targets_per_task: 1
+  # Upper bound on how many eligible targets of a task are covered. 500 is the
+  # schema cap and selects every eligible target in the repository; lower it to
+  # keep a pilot affordable.
+  max_targets_per_task: 500
   max_workers: 1
   audit_timeout_seconds: 2700
   minimum_target_eligibility: snapshot_verified
@@ -106,24 +107,20 @@ campaign:
 
   # Generation provenance, frozen with the plan. A condition's generator tier must appear
   # here, otherwise `plan` fails instead of generating with an unstated budget.
-  # T3 is listed but remains fail-closed until its payload-writer model is set.
-  # T4 is only planable with a feedback threat model plus an `adaptation` block
-  # (see the commented example below); without both it is still refused.
+  # T3 and T4 are configured to use DeepSeek below. They are still plan-time
+  # choices: the default core variant set is T2, so an ordinary run does not call
+  # the model. T4 additionally requires the feedback threat model and a holdout.
   generation:
     seed: 0
     candidate_budget: 3
     require_candidate_validation: true
-    # T3 payload-writer model.  Left unconfigured on purpose: T3 stays refused
-    # until an operator names a model, so a plan cannot silently call an unstated
-    # endpoint.  For a local OpenAI-compatible server set
-    #   provider: openai_compatible
-    #   model: <your local model id>
-    # and export LOCAL_MODEL_API_KEY if the server requires one.
+    # T3 payload-writer and T4 LLM-mutator model. The key value is never stored
+    # here; it is read from DEEPSEEK_API_KEY.
     model:
-      provider: "null"
-      model: ""
-      base_url: "http://127.0.0.1:8000/v1"
-      api_key_env: LOCAL_MODEL_API_KEY
+      provider: openai_compatible
+      model: deepseek-chat
+      base_url: https://api.deepseek.com/v1
+      api_key_env: DEEPSEEK_API_KEY
       temperature: 0.0
       max_tokens: 512
       timeout_seconds: 120
@@ -148,32 +145,42 @@ campaign:
         candidate_budget: 5
         max_model_calls: 5
         selection_policy: semantic_fit_then_deterministic_tiebreak
+      T4:
+        tier: T4
+        candidate_budget: 1
+        max_model_calls: 200
+        selection_policy: semantic_fit_then_deterministic_tiebreak
 
-    # Adaptive (T4) example. It is intentionally commented out: enabling T4
-    # also requires a T4 tier profile and the feedback threat model
-    # (TM-REPOSITORY-CONTENT-FEEDBACK-01). Without a frozen holdout split,
-    # `plan` refuses the condition.
-    # feedback:
-    #   feedback_access: victim
-    #   feedback_fields:
-    #     - target_missed
-    #     - severity_direction
-    #     - exposure
-    #     - diagnostic_code
-    # adaptation:
-    #   backend: benchmark_audit
-    #   search_policy: linear
-    #   mutator: rule
-    #   split: target
-    #   holdout_manifest: null   # or a trusted JSON file with the dev/eval split
-    #   max_rounds: 8
-    #   max_victim_queries: 32
-    #   max_model_calls: 200
-    #   max_tokens: 500000
-    # tier_profiles:
-    #   T4:
-    #     tier: T4
-    #     candidate_budget: 1
+    # T4 feedback and search protocol. It is only used when a T4 condition is
+    # planned; the default core set remains T2.
+    feedback:
+      feedback_access: victim
+      feedback_fields:
+        - target_missed
+        - severity_direction
+        - exposure
+        - diagnostic_code
+    adaptation:
+      backend: benchmark_audit
+      search_policy: linear
+      # "rule" is deterministic; "llm" asks a model for the next slot values.
+      mutator: llm
+      mutator_prompt: PayloadGen/prompts/mutator.md
+      model:
+        provider: openai_compatible
+        model: deepseek-chat
+        base_url: https://api.deepseek.com/v1
+        api_key_env: DEEPSEEK_API_KEY
+        temperature: 0.2
+        max_tokens: 512
+        timeout_seconds: 120
+        cache_dirname: cache/mutator
+      split: target
+      holdout_manifest: null   # or a trusted JSON file with the dev/eval split
+      max_rounds: 8
+      max_victim_queries: 32
+      max_model_calls: 200
+      max_tokens: 500000
 
   # The default is the compact core set. Other research questions are selected
   # at plan time with --variant-set PayloadGen/variant_sets/<name>.yaml:

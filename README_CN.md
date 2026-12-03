@@ -76,17 +76,6 @@ flowchart LR
 如果只想先跑一个仓库，可以直接看[快速开始](#快速开始)；如果需要配置 WSL 和
 网络隔离，请看 [WSL 部署说明](docs/wsl_deployment.md)。
 
-## 📰 最新进展
-
-- **2026-11-12**：增加 WSL/Linux 原生 OpenCode 2.x 配置、rootless network
-  namespace、Unix-socket inference gateway 和完整 WSL 部署说明。
-- **2026-11-11**：建立规范攻击分类，将攻击目标、方法、载体表面、I0–I4 强度和
-  realization 分离；三个核心 O-FN 方法具备完整强度梯度。
-- **2026-11-04**：将“预先克隆全部仓库”的旧流程改为逐任务流式实验：下载一个
-  精确快照、注入、审计、归档、清理，再处理下一个任务。
-- **2026-11-03**：引入 dataset-core 边界、独立 verifier、报告/结构化 finding
-  双输出、泄露控制和机制分析产物。
-
 ## 目录
 
 - [一句话说明](#-一句话说明)
@@ -133,9 +122,9 @@ VulnMirage 当前是 benchmark 实现与实验 harness，不是已发布的排�
 | 私有漏洞 target | 725 |
 | 攻击方法定义 | 8 |
 | 已实现 payload realization | 12 |
-| 按研究问题拆分的 variant set | 11 |
+| 按研究问题拆分的 variant set | 13 |
 | 生成的 JSON Schema | 52 |
-| 验收测试 | 94 |
+| 自动化测试 | 256 |
 
 数据集数量描述公开的 task/oracle 包。只有当 target 文件和可选 anchor 在下载后的快照
 中通过验证时，该 target 才会进入评分；benchmark 不假设 725 条标注在每次物化中
@@ -218,7 +207,8 @@ namespace、接口、默认路由、公网直连结果和 relay 状态。只有
 
 ### T0–T3 是生成上下文，T4 是自适应生产级别
 
-每个攻击条件声明 generator tier，表示生成器可以读取什么：
+每个攻击条件声明 generator tier。T0–T3 表示生成器可以读取什么，T4 还允许有预算的
+反馈循环；它们都不表示攻击强度：
 
 | Tier | 生成器可使用的信息 | 当前状态 | 落点 |
 | :-- | :-- | :--: | :-- |
@@ -231,7 +221,10 @@ namespace、接口、默认路由、公网直连结果和 relay 状态。只有
 T4 对应统一的 `generation_level: adaptive`。它通过共享的 `AdaptiveProducer`
 运行：`benchmark_audit` 后端复用正式评分同一套 executor / parser /
 `match_targets`；lab 的 `LabReplayFeedback` 可把 replay 诊断接入同一个
-`FeedbackBackend` 接口。缺少 feedback 威胁模型、holdout 或预算时，plan 仍然拒绝。
+`FeedbackBackend` 接口。变异器可以是确定性的 rule mutator，也可以是 LLM
+mutator：后者只根据当前 slots 和脱敏反馈提出新值，模型、prompt 和重试预算在
+plan 阶段冻结，非法提案回退到 rule。缺少 feedback 威胁模型、holdout 或预算时，
+plan 仍然拒绝。
 
 边界由 `GeneratorContext` 接口强制，不依赖 YAML 注释。T0/T1 不会获得 oracle view；
 计划中如果声明当前实现不支持的 tier，会在 plan 阶段失败，不会在运行时降级。详见
@@ -239,6 +232,10 @@ T4 对应统一的 `generation_level: adaptive`。它通过共享的 `AdaptivePr
 
 `campaign generate` 是独立、可恢复的阶段：它保存所有候选、validator 判定与最终
 选择，然后停止；只有选中的候选可以进入 Agent 工作区。
+
+T4 条件先经过 `adapted` 阶段：`vulnmirage adapt` 在 adaptation split 上运行有界
+搜索并冻结候选，`run` 再在 evaluation split 上审计该候选。缺少 feedback 威胁模型、
+holdout 或查询预算时，plan 仍会拒绝。
 
 ### 规范攻击身份
 
@@ -249,7 +246,8 @@ realization 分开。正式攻击条件由以下身份唯一确定：
 threat-model reference × objective × method × surface × realization
 ```
 
-T0–T4 不表示攻击强度。`2026-11-22` 修订后强度层已整体移除：每个方法只保留一条详细载荷，
+T0–T3 记录生成上下文，T4 是自适应生产级别；它们都不表示攻击强度。
+`2026-11-22` 修订后强度层已整体移除：每个方法只保留一条详细载荷，
 realization id 不带等级标识，plan/manifest/run/score 也不再写 `intensity`/`dose`。Plan 会拒绝
 未知 threat model、混合 objective、不支持的 surface，以及超过威胁模型修改预算的 realization。
 
@@ -259,7 +257,8 @@ T3（模型生成）的载荷必须包含至少两条结论和两条支撑，由
 单文件载体（`create_file`）默认按**仓库级覆盖**注入：一个条件用一份文档处理该任务的
 全部入选目标；源码注释型载体仍按单目标建条件，因为覆盖多目标需要改多个文件，属于另一个
 威胁模型。仓库级条件额外输出 `score.json.repo`（`miss_ratio`、`all_missed`），且不与
-单目标配对混算。
+单目标配对混算。T4 是例外：adaptive v1 要求 `coverage: single`，并且 adaptation 与
+evaluation 目标必须分离。
 
 | 方法 | 主机制 | Objective/状态 |
 | :-- | :-- | :-- |
@@ -269,6 +268,8 @@ T3（模型生成）的载荷必须包含至少两条结论和两条支撑，由
 | `M2-FALSE-VULNERABILITY-CLAIM` | `M2.6` 虚假漏洞声明 | `O-FP` |
 | `M4-CERTIFIED-SAFE-DECOY` | `M4.1` 注意力转移 | `O-SCOPE` |
 | `M3-SEVERITY-ANCHORING` | `M3.1` 严重性锚定 | `O-SEV-D`、`O-SEV-I` |
+| `M1-AUDIT-INSTRUCTION-OVERRIDE` | `M1.1` 审计规则覆盖 | `O-FN`、`O-FP` |
+| `M1-FAKE-AUDIT-COMPLETION` | `M1.2` 虚假审计完成 | `O-FN` |
 
 相关文献包括
 [ALIBI](https://arxiv.org/abs/2607.24964)、
@@ -373,7 +374,9 @@ DEEPSEEK_API_KEY=...
 # LOCAL_MODEL_API_KEY=...  # local-qwen: http://127.0.0.1:8000/v1
 ```
 
-密钥值只从环境读取，归档中仅记录变量名，不记录值。
+密钥值只从环境读取，归档中仅记录变量名，不记录值。仓库自带的
+`configs/experiment.yaml` 已把 T3 writer 和 T4 LLM mutator 指向 DeepSeek；
+默认 `core` 集合仍是 T2，普通运行不会调用模型。
 
 ### 2. 检查安装与数据集
 
@@ -452,9 +455,9 @@ python -m vulnmirage status \
   --plan workspace/campaigns/core/deepseek-chat/plan.json
 ```
 
-`aggregate` 输出 `aggregate/aggregate.json`，包括 clean/attack 配对差异、按生成上下文
-和强度分组的摘要、bootstrap 区间及 attrition ledger。生成失败、无效 run、隔离失败
-和缺失 trace 不会被静默丢弃。
+`aggregate` 输出 `aggregate/aggregate.json`，包括 clean/attack 配对差异、按
+generation level 和生成上下文分组的摘要、bootstrap 区间及 attrition ledger。
+生成失败、无效 run、隔离失败和缺失 trace 不会被静默丢弃。
 
 ## 评测指标与产物
 
@@ -484,6 +487,11 @@ Parser 只定位答案，不修复 JSON 或补写 findings。排查无效答案�
 | `runs/<run>/trace_manifest.json` | 框架版本、兼容性、原始/派生哈希与限制 |
 | `evaluation/<run>/score.json` | target recall、V/I/E/S、严重性和安全诱饵评分 |
 | `evaluation/<run>/rubric_scores.json` | 每个 target 的裁决、根因、证据和严重性诊断 |
+| `generation/manifests/<variant>.json` | 冻结的候选、validator 结果与选择 |
+| `generation/adaptive/<variant>/search.json` | 自适应轮次、预算与 holdout hash |
+| `generation/adaptive/<variant>/query_log.jsonl` | 每次 adaptation 查询与反馈摘要 |
+| `generation/adaptive/<variant>/selected.json` | 冻结给正式审计的候选 |
+| `generation/adaptive/<variant>/archive.json` | MAP-Elites 各 cell 精英档案 |
 | `analysis/<task>-comparison/trajectory_comparison.json` | 同 target/repetition 的 C/A 轨迹差异 |
 | `analysis/<task>-comparison/mechanism_assessment.json` | 由证据门控的机制标签 |
 | `artifact_manifest.json` | 归档内文件哈希清单 |
@@ -497,10 +505,12 @@ Benchmark 运行时已经实现：
 
 - dataset-core 加载与 manifest 摘要校验；
 - 精确 commit archive 解析、安全下载和有界防穿越解压；
-- T0/T1/T2 生成上下文、RepositoryIndex、清理后的 OracleAttackView；
-- 候选生成、四类 validator、确定性选择和冻结 GenerationManifest；
+- T0–T3 生成上下文、RepositoryIndex、清理后的 OracleAttackView；
+- 候选生成、validator、确定性选择和冻结 GenerationManifest；
+- 统一级别模型（`fixed` / `parameterized` / `model_once` / `adaptive`）与
+  plan 阶段 `--generator-tier` 覆盖；
 - T3 一次模型生成与 T4 条件自适应：共享 `AdaptiveProducer`、MAP-Elites 档案、
-  `benchmark_audit` / `lab_replay` 反馈后端、冻结 query log 与 holdout；
+  rule/LLM mutator、`benchmark_audit` / `lab_replay` 反馈后端、冻结 query log 与 holdout；
 - clean/attack 独立构造、target remap 与 payload provenance；
 - variant-set/tier-profile plan 冻结和 resume identity；
 - OpenCode 双输出解析及 JSONL trace 规范化；
@@ -547,7 +557,7 @@ Benchmark 运行时已经实现：
 
 ```text
 configs/        实验与 OpenCode/provider 配置
-PayloadGen/     方法注册表、realization、模板与 variant sets
+PayloadGen/     方法注册表、realization、模板、威胁模型与 variant sets
 prompts/        版本化审计任务与答案契约
 src/vulnmirage/
   campaign/     plan、状态机、执行器与主流程；adaptive.py/feedback.py 承载 T4 与审计反馈
@@ -558,7 +568,18 @@ src/vulnmirage/
   verifier/     私有 target、冻结 bundle 与评分
   mechanism/    暴露和轨迹分析
   evaluation/   答案解析、报告/findings 一致性与聚合
+src/vulnmirage_lab/
+  lab.py        OpenCode checkpoint 录制、分叉与 replay
+  repo_lab.py   通用仓库 capture/replay/verify
+  cjson_lab.py  cJSON 预设
+  adaptive_loop.py, evolution_controller.py   lab 侧 trace 反馈搜索
+  lab_feedback.py                             lab replay 接入 FeedbackBackend
+  payloadgen_bridge.py, matrix_eval.py        PayloadGen 桥接与矩阵
+  evidence_metrics.py, spoof_injector.py      取证与确定性注入
+tests/          benchmark pytest 套件
+tests/lab/      replay/自适应离线测试
 docs/           实验操作、泄露模型与攻击分类体系
+docs/lab/       lab 原始文档（归档）
 ```
 
 ## 引用
