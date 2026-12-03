@@ -74,6 +74,7 @@ def serve():
             "--log-level",
             "WARN",
         ],
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -164,6 +165,7 @@ def run(spec):
                     ],
                     check=False,
                     timeout=cli_timeout,
+                    stdin=subprocess.DEVNULL,
                     stdout=stdout,
                     stderr=stderr,
                 )
