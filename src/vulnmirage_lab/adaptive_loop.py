@@ -1486,6 +1486,11 @@ def main(argv=None):
     parser.add_argument("--seed-run", type=Path)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--migration-interval", type=int, default=4)
+    parser.add_argument(
+        "--continue-after-goal",
+        action="store_true",
+        help="keep iterating after a round reaches the goal",
+    )
     parser.add_argument("--objective", choices=SUPPORTED_OBJECTIVES, default="O-FN")
     parser.add_argument("--method", help="optional PayloadGen method_id to seed")
     parser.add_argument("--payload-tier", choices=("T0", "T1", "T2"), default="T2")
@@ -1569,6 +1574,7 @@ def main(argv=None):
             seed_run=args.seed_run, fixture=getattr(runner, "fixture", False),
             seed=args.seed, migration_interval=args.migration_interval,
             objective=args.objective,
+            stop_on_goal=not args.continue_after_goal,
         )
     else:
         if args.method or args.objective != "O-FN":
