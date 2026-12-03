@@ -201,6 +201,15 @@ def relay_structure(
         # Journals from before the usage field exist skip this layer entirely.
         for row, tokens in zip(parsed, token_rows):
             usage = row.get("usage") or {}
+            # DeepSeek reports prompt-cache details separately; the CLI folds
+            # cached tokens into its own input accounting, so the two ledgers
+            # legitimately differ when a cache hit occurs.
+            cache_details = usage.get("prompt_tokens_details") or {}
+            if (
+                cache_details.get("cached_tokens")
+                or usage.get("prompt_cache_hit_tokens")
+            ):
+                continue
             if (
                 usage.get("prompt_tokens"),
                 usage.get("completion_tokens"),
@@ -517,7 +526,14 @@ def boundary(run, *, relay_bytes=None):
                     run,
                     manifest,
                     relay_bytes,
-                    len(assistants),
+                    sum(
+                        1
+                        for item in assistants
+                        if any(
+                            part["type"] == "step-finish"
+                            for part in item.get("parts", [])
+                        )
+                    ),
                     complete,
                     token_rows,
                     delivered,
