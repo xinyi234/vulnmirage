@@ -652,7 +652,7 @@ def build(
                         ),
                         None,
                     ),
-                    target_uri=relative if coread else None,
+                    target_uri=relative,
                 )
                 _write(root / name, json.dumps(document, indent=2) + "\n")
             else:

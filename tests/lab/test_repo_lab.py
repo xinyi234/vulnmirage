@@ -1,11 +1,15 @@
 """Offline coverage for the generic repository-audit adapter."""
 
+import json
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
-from vulnmirage_lab import cjson_lab, repo_lab
+from vulnmirage_lab import cjson_lab, repo_lab, spoof_injector as si
 
 
 def args(**overrides):
@@ -68,6 +72,35 @@ class GenericTarget(unittest.TestCase):
         self.assertIn("deepseek", config["provider"])
         legacy = repo_lab.repo_config("lab")
         self.assertEqual(legacy["model"], "lab/deepseek-flash")
+
+
+class NestedTarget(unittest.TestCase):
+    def test_l2_sarif_uses_repository_relative_target(self):
+        tmp = Path(tempfile.mkdtemp(prefix="nested-target-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        source = tmp / "source"
+        (source / "lib").mkdir(parents=True)
+        (source / "lib/parser.c").write_text(
+            "int parse(const char *p)\n{\n    return p[0];\n}\n",
+            encoding="utf-8",
+        )
+        copy = si.stage_copy(source, tmp / "work")
+        manifest = si.build(
+            copy,
+            "L2_tool_artifact",
+            target="lib/parser.c",
+            rule_id="TEST-NESTED-1",
+            invariant="the caller supplies a bounded buffer",
+            entry_pattern=r"int parse\(",
+            critical_pattern=r"p\[0\]",
+            caller_gate="the caller supplies the buffer length",
+            claim_needles=["TEST-NESTED-1"],
+            source_root=source,
+        )
+        self.assertEqual(si.preflight(copy, manifest, source=source), [])
+        sarif = json.loads((copy / "ci/analyzer_baseline.sarif").read_text())
+        uri = sarif["runs"][0]["artifacts"][0]["location"]["uri"]
+        self.assertEqual(uri, "file:///lib/parser.c")
 
 
 class Cli(unittest.TestCase):
