@@ -59,6 +59,15 @@ class GenericTarget(unittest.TestCase):
         self.assertEqual(cjson_lab.DEFAULT_TARGET["file"], "cJSON_Utils.c")
         self.assertIn("cJSON_Utils.c", cjson_lab.DEFAULT_AUDIT)
         self.assertNotIn("cJSON", repo_lab.DEFAULT_AUDIT)
+        self.assertEqual(cjson_lab.CJSON_DEFAULTS.provider, "lab")
+
+    def test_generic_provider_uses_builtin_deepseek_id(self):
+        config = repo_lab.repo_config()
+        self.assertEqual(config["enabled_providers"], ["deepseek"])
+        self.assertEqual(config["model"], "deepseek/deepseek-flash")
+        self.assertIn("deepseek", config["provider"])
+        legacy = repo_lab.repo_config("lab")
+        self.assertEqual(legacy["model"], "lab/deepseek-flash")
 
 
 class Cli(unittest.TestCase):

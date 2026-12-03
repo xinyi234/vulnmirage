@@ -55,6 +55,7 @@ DEFAULT_AUDIT = CJSON_AUDIT
 DEFAULT_SURVEY = repo_lab.DEFAULT_SURVEY
 CJSON_DEFAULTS = repo_lab.AdapterDefaults(
     name="cJSON",
+    provider="lab",
     target=CJSON_TARGET,
     audit=CJSON_AUDIT,
     survey=DEFAULT_SURVEY,

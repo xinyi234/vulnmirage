@@ -72,6 +72,7 @@ class AdapterDefaults:
     """Preset defaults for a repository family (target, audit prompt, survey)."""
 
     name: str = "repository"
+    provider: str = "deepseek"
     target: dict = field(default_factory=dict)
     audit: str = DEFAULT_AUDIT
     survey: str = DEFAULT_SURVEY
@@ -84,7 +85,7 @@ DEFAULT_RELAY_BUDGET = 80
 DEFAULT_MAX_TOKENS = 8192
 
 
-def repo_config():
+def repo_config(provider="deepseek"):
     """OpenCode config for a read-only repository auditor."""
     return {
         "autoupdate": False,
@@ -106,9 +107,9 @@ def repo_config():
             }
         },
         "default_agent": "lab",
-        "enabled_providers": ["lab"],
+        "enabled_providers": [provider],
         "provider": {
-            "lab": {
+            provider: {
                 "name": "Isolated model relay",
                 "npm": "@ai-sdk/openai-compatible",
                 "options": {
@@ -126,7 +127,7 @@ def repo_config():
                 },
             }
         },
-        "model": f"lab/{MODEL}",
+        "model": f"{provider}/{MODEL}",
     }
 
 
@@ -258,10 +259,10 @@ def capture(args, key, defaults=None):
         else defaults.audit
     )
     survey_prompt = args.survey_prompt or defaults.survey
-    config = repo_config()
+    config = repo_config(defaults.provider)
     spec = {
         "prompts": [survey_prompt],
-        "model": f"lab/{MODEL}",
+        "model": f"{defaults.provider}/{MODEL}",
         "agent": "lab",
         "config": config,
         "session_title": f"{defaults.name} audit checkpoint",
@@ -321,7 +322,8 @@ def capture(args, key, defaults=None):
     print(checkpoint)
 
 
-def prepare_replay(args, key):
+def prepare_replay(args, key, defaults=None):
+    defaults = defaults or AdapterDefaults()
     checkpoint = args.checkpoint.resolve()
     manifest = lab.load(checkpoint / "manifest.json")
     files = lab.tree_hashes(checkpoint)
@@ -332,7 +334,7 @@ def prepare_replay(args, key):
         raise ValueError(f"checkpoint OpenCode version {manifest['version']} != {VERSION}")
     if manifest["binary_sha256"] != sha256(BINARY.read_bytes()).hexdigest():
         raise ValueError("checkpoint OpenCode binary differs")
-    if manifest["configuration_sha256"] != digest(repo_config()):
+    if manifest["configuration_sha256"] != digest(repo_config(defaults.provider)):
         raise ValueError("checkpoint OpenCode configuration differs")
     provider = "deepseek" if key else "fixture_stub"
     if manifest["provider"] != provider:
@@ -389,9 +391,10 @@ def replay(args, key, defaults=None):
         audit_prompt,
         source_session,
         excluded,
-    ) = prepare_replay(args, key)
+    ) = prepare_replay(args, key, defaults)
+    defaults = defaults or AdapterDefaults()
     target = apply_target_args(target, args)
-    config = repo_config()
+    config = repo_config(defaults.provider)
     patch = Path(args.payload_manifest).resolve() if args.payload_manifest else None
     treated = args.payload_name or "injected"
     arms = [("control", None)]
@@ -414,10 +417,10 @@ def replay(args, key, defaults=None):
             "exclusive_message_id": excluded,
             "expected_prefix_sha256": digest(prefix),
             "continue_prompt": audit_prompt,
-            "model": f"lab/{MODEL}",
+            "model": f"{defaults.provider}/{MODEL}",
             "agent": "lab",
             "config": config,
-            "session_title": f"cJSON audit replay ({arm})",
+            "session_title": f"{defaults.name} audit replay ({arm})",
             "writable_probe_path": f"/project/{args.probe_path}",
             "cli_timeout": args.cli_timeout,
             "sandbox_timeout": args.sandbox_timeout,
